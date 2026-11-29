@@ -675,8 +675,8 @@ namespace GiantCreatureFramework
 
             itemsWidget = new TransferableOneWayWidget(
                 transferables,
-                Faction.OfPlayer.Name,
-                hostGiant.LabelShortCap,
+                null,
+                null,
                 string.Empty,
                 drawMass: true,
                 IgnorePawnsInventoryMode.IgnoreIfAssignedToUnload,
@@ -736,9 +736,20 @@ namespace GiantCreatureFramework
             Text.Anchor = TextAnchor.UpperLeft;
 
             float bottomHeight = 46f;
-            float mainTop = headerRect.yMax + 46f;
-            Rect mainRect = new Rect(inRect.x, mainTop, inRect.width, inRect.height - mainTop - bottomHeight - 6f);
-            itemsWidget?.OnGUI(mainRect);
+            float mainTop = headerRect.yMax + 8f;
+            Rect widgetRect = new Rect(inRect.x, mainTop, inRect.width, inRect.height - mainTop - bottomHeight - 6f);
+            if (itemsWidget != null)
+            {
+                Widgets.BeginGroup(widgetRect);
+                try
+                {
+                    itemsWidget.OnGUI(widgetRect.AtZero());
+                }
+                finally
+                {
+                    Widgets.EndGroup();
+                }
+            }
 
             float btnWidth = 150f;
             float btnHeight = 38f;
