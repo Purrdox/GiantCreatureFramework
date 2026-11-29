@@ -5,7 +5,7 @@ namespace GiantCreatureFramework.Agent.Authoring;
 
 /// <summary>
 /// Enforces 100% verbatim retention (append-only, zero deletion/rewriting) of the built-in
-/// Style 1 four-paragraph English image prompt from sprite_prompts_and_matting.md, and blocks
+/// Style 1 or Style 2 four-paragraph English image prompt from sprite_prompts_and_matting.md, and blocks
 /// all linework poison words and third-party IP names in user-authored slot descriptions.
 /// </summary>
 public static class BuiltInPromptGuard
@@ -28,6 +28,10 @@ public static class BuiltInPromptGuard
 
     public const string StyleModule1Verbatim =
         "Art medium and brushwork: clean lineless vector-and-airbrush industrial sci-fi illustration with zero lineart layer, zero wireframe, and zero brush or sponge grain—combining smooth curved cylindrical shells, circular rings, and rounded-arc armor cowlings shaded with continuous soft cylindrical airbrush gradients alongside rich multi-layered overlapping chamfered armor plates and stepped mechanical collars with crisp edge-to-edge tonal steps (never simplistic empty pills, and strictly NO triangular or diamond low-poly crystal tessellation), meeting neighboring shapes and #00FF00 directly edge-to-edge.";
+
+    /// <summary>The user-approved animal gouache style. Preserve this paragraph verbatim.</summary>
+    public const string StyleModule2Verbatim =
+        "Style: simplified hand-painted animal game texture, soft opaque digital gouache with broad gently blended paint masses. Use a few large irregular brush-shaped tonal patches that follow the anatomy. The patches have softly scalloped edges, not hard graphic borders. Matte modeled volumes, subdued local color, diffuse overhead illumination and broad muted highlights, softly darkened occlusion between plates. No drawn contour lines, no black outline and no internal ink. No visible canvas weave, no grit, no speckled noise, no thin scratchy bristles. No polished airbrush gradient, no vector look, no cel shading, no shiny 3D material, no photorealism. Smooth low-frequency painting, with approximately the level of detail of an existing 180-pixel-high hand-painted game asset; broad tonal shapes remain readable at that size. Keep large scales rounded and overlapping, with blended thick-painted transitions instead of engraved divisions. Detail is sparse and the painting is soft and restrained.";
 
     public const string FooterNoText = "No text.";
 
@@ -139,15 +143,17 @@ public static class BuiltInPromptGuard
                 $"darkest value {darkestHex} has luminance {darkestLum:F1} < 40 (must be >= #3E4248)"));
         }
 
-        // 3. Validate Section 3 Style Module 1 100% verbatim retention
-        var styleIdx = normalized.IndexOf(StyleModule1Verbatim, StringComparison.Ordinal);
+        // 3. Exactly one complete style paragraph; mixing industrial and animal styles is invalid.
+        var artStyle = GetArtStyle(normalized);
+        var styleModule = artStyle == 2 ? StyleModule2Verbatim : StyleModule1Verbatim;
+        var styleIdx = normalized.IndexOf(styleModule, StringComparison.Ordinal);
         if (styleIdx < 0 || styleIdx <= colorMatch.Index)
         {
-            throw new InvalidOperationException(AgentProtocol.Format("Authoring_PromptMissingBuiltin", StyleModule1Verbatim));
+            throw new InvalidOperationException(AgentProtocol.Format("Authoring_PromptMissingBuiltin", styleModule));
         }
 
         // 4. Validate Section 4 "No text." ending
-        var noTextIdx = normalized.IndexOf(FooterNoText, styleIdx + StyleModule1Verbatim.Length, StringComparison.Ordinal);
+        var noTextIdx = normalized.IndexOf(FooterNoText, styleIdx + styleModule.Length, StringComparison.Ordinal);
         if (noTextIdx < 0)
         {
             throw new InvalidOperationException(AgentProtocol.Format("Authoring_PromptMissingBuiltin", FooterNoText));
@@ -164,6 +170,7 @@ public static class BuiltInPromptGuard
             .Replace(ColorDarkestClamp, " ", StringComparison.Ordinal)
             .Replace(ColorHighlightCap, " ", StringComparison.Ordinal)
             .Replace(StyleModule1Verbatim, " ", StringComparison.Ordinal)
+            .Replace(StyleModule2Verbatim, " ", StringComparison.Ordinal)
             .Replace(FooterNoText, " ", StringComparison.Ordinal);
 
         foreach (var (displayTerm, pattern) in ForbiddenTerms)
@@ -173,5 +180,19 @@ public static class BuiltInPromptGuard
                 throw new InvalidOperationException(AgentProtocol.Format("Authoring_PromptForbiddenTerm", displayTerm));
             }
         }
+    }
+
+    /// <summary>Returns the one verbatim art style present; rejects missing or mixed style paragraphs.</summary>
+    public static int GetArtStyle(string prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        var style1 = prompt.Contains(StyleModule1Verbatim, StringComparison.Ordinal);
+        var style2 = prompt.Contains(StyleModule2Verbatim, StringComparison.Ordinal);
+        if (style1 == style2)
+        {
+            throw new InvalidOperationException(AgentProtocol.Format(
+                "Authoring_PromptMissingBuiltin", "exactly one complete Style 1 or Style 2 paragraph"));
+        }
+        return style2 ? 2 : 1;
     }
 }

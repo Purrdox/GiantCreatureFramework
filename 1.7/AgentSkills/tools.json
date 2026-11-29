@@ -3,42 +3,71 @@
     {
       "id": "manuals",
       "purpose": "运行时制作手册目录与全文加载",
-      "tools": ["list_manuals", "load_manual"]
+      "tools": [
+        "list_manuals",
+        "load_manual"
+      ]
     },
     {
       "id": "workspace",
       "purpose": "生物工作区文件目录、Def XML 读写与程序化骨骼动作合成",
-      "tools": ["list_workspace", "read_creature_xml", "write_creature_xml", "generate_locomotion_anim"]
+      "tools": [
+        "list_workspace",
+        "read_creature_xml",
+        "write_creature_xml",
+        "generate_locomotion_anim"
+      ]
     },
     {
       "id": "sprites",
       "purpose": "AI 绿幕母图生成、抠图退绿、512x512 骨骼对位、棋盘格预览与多帧动作连拍自检",
-      "tools": ["generate_image", "extract_sheet", "warp_bone", "preview_sheet", "preview_anim_strip"]
+      "tools": [
+        "generate_image",
+        "extract_sheet",
+        "warp_bone",
+        "preview_sheet",
+        "preview_anim_strip"
+      ]
     },
     {
       "id": "injection",
       "purpose": "离线配置与关节审计校验、定向热注入与地图生成",
-      "tools": ["validate_creature", "inject_creature", "spawn_creature"]
+      "tools": [
+        "validate_creature",
+        "inject_creature",
+        "spawn_creature"
+      ]
     },
     {
       "id": "definitions",
       "purpose": "已加载 Def 搜索与字段读取",
-      "tools": ["search_defs", "get_def_details"]
+      "tools": [
+        "search_defs",
+        "get_def_details"
+      ]
     },
     {
       "id": "files",
       "purpose": "已启用模组磁盘 XML 搜索与读取",
-      "tools": ["search_mod_xml_and_patches", "read_mod_file"]
+      "tools": [
+        "search_mod_xml_and_patches",
+        "read_mod_file"
+      ]
     },
     {
       "id": "diagnostics",
       "purpose": "运行错误与异常栈读取",
-      "tools": ["get_recent_errors"]
+      "tools": [
+        "get_recent_errors"
+      ]
     },
     {
       "id": "evidence",
       "purpose": "已取得证据的读取与笔记折叠",
-      "tools": ["read_evidence", "fold_evidence"]
+      "tools": [
+        "read_evidence",
+        "fold_evidence"
+      ]
     }
   ],
   "purposes": {
@@ -88,7 +117,9 @@
             "description": "list_manuals 返回的手册名称，例如 workflow_and_taxonomy、sprite_prompts_and_matting、rig_body_and_anim_xml。"
           }
         },
-        "required": ["manualName"]
+        "required": [
+          "manualName"
+        ]
       }
     },
     {
@@ -125,7 +156,10 @@
             "description": "相对于该生物目录的 XML 路径，如 Defs/Bodies.xml 或 Bodies.xml。"
           }
         },
-        "required": ["creatureName", "relativeXmlPath"]
+        "required": [
+          "creatureName",
+          "relativeXmlPath"
+        ]
       }
     },
     {
@@ -151,7 +185,11 @@
             "description": "完整 XML 内容（根节点必须为 <Defs>）。"
           }
         },
-        "required": ["creatureName", "relativeXmlPath", "xmlContent"]
+        "required": [
+          "creatureName",
+          "relativeXmlPath",
+          "xmlContent"
+        ]
       }
     },
     {
@@ -169,7 +207,7 @@
           "prompt": {
             "type": "string",
             "maxLength": 16000,
-            "description": "严格遵循 sprite_prompts_and_matting 手册四段式模板编写的英文生图提示词。"
+            "description": "遵循手册四段式结构的英文提示词；第三段逐字选择画风 1 或画风 2，禁止混用。"
           },
           "outputPath": {
             "type": "string",
@@ -191,7 +229,11 @@
             "description": "可选参考图路径数组（仅限同一生物工作区内的自产 PNG 草稿，非空时走 images/edits）。"
           }
         },
-        "required": ["creatureName", "prompt", "outputPath"]
+        "required": [
+          "creatureName",
+          "prompt",
+          "outputPath"
+        ]
       }
     },
     {
@@ -230,9 +272,21 @@
             "type": "string",
             "maxLength": 260,
             "description": "可选棋盘格预览图输出路径，默认写入 outputDir/preview.png。"
+          },
+          "artStyle": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "description": "画风编号：1 工业（默认）；2 动物厚涂（保留自然边缘，不注入黑描边）。"
           }
         },
-        "required": ["creatureName", "inputPath", "outputDir"]
+        "required": [
+          "creatureName",
+          "inputPath",
+          "outputDir"
+        ]
       }
     },
     {
@@ -306,9 +360,23 @@
               "maxLength": 96
             },
             "description": "可选源图插槽坐标列表，每项格式为 'name:x,y'，返回自动换算后的 512x512 目标像素坐标与镜像坐标。"
+          },
+          "artStyle": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "description": "画风编号：1 工业（默认）；2 动物厚涂（保留自然边缘，不注入黑描边）。"
           }
         },
-        "required": ["creatureName", "inputPath", "outputPath", "srcPivot", "drawSize"]
+        "required": [
+          "creatureName",
+          "inputPath",
+          "outputPath",
+          "srcPivot",
+          "drawSize"
+        ]
       }
     },
     {
@@ -345,7 +413,11 @@
             "description": "单格缩略尺寸（像素），默认 256。"
           }
         },
-        "required": ["creatureName", "inputPaths", "outputPath"]
+        "required": [
+          "creatureName",
+          "inputPaths",
+          "outputPath"
+        ]
       }
     },
     {
@@ -423,20 +495,73 @@
             "type": "boolean",
             "description": "地面待机/步态预设是否将双翼保持在解剖学 Z 字折叠姿态，默认 true。"
           },
-          "rootBoneId": { "type": "string", "maxLength": 128, "description": "可选根骨骼 ID（留空自动识别）。" },
-          "spineChain": { "type": "string", "maxLength": 512, "description": "可选脊柱骨骼链（逗号分隔，留空自动识别）。" },
-          "neckChain": { "type": "string", "maxLength": 512, "description": "可选颈部至头颅骨骼链（由近到远逗号分隔，末端视作头颅做前庭头稳；留空自动识别）。" },
-          "tailChain": { "type": "string", "maxLength": 512, "description": "可选尾部骨骼链（由近到远逗号分隔；留空自动识别）。" },
-          "leftWingChain": { "type": "string", "maxLength": 512, "description": "可选左翼主骨链（如 wing_shoulder_l,wing_arm_l,wing_forearm_l,wing_fan_l；留空自动识别）。" },
-          "rightWingChain": { "type": "string", "maxLength": 512, "description": "可选右翼主骨链（留空自动识别）。" },
-          "leftForeChain": { "type": "string", "maxLength": 512, "description": "可选左前肢骨链（留空自动识别）。" },
-          "rightForeChain": { "type": "string", "maxLength": 512, "description": "可选右前肢骨链（留空自动识别）。" },
-          "leftHindChain": { "type": "string", "maxLength": 512, "description": "可选左后肢骨链（留空自动识别）。" },
-          "rightHindChain": { "type": "string", "maxLength": 512, "description": "可选右后肢骨链（留空自动识别）。" },
-          "multiLegLeftChains": { "type": "string", "maxLength": 1024, "description": "multileg_gait 可选左侧多条步足链（每条步足内部逗号分隔，多条步足之间分号分隔）。" },
-          "multiLegRightChains": { "type": "string", "maxLength": 1024, "description": "multileg_gait 可选右侧多条步足链（分号分隔）。" }
+          "rootBoneId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "可选根骨骼 ID（留空自动识别）。"
+          },
+          "spineChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选脊柱骨骼链（逗号分隔，留空自动识别）。"
+          },
+          "neckChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选颈部至头颅骨骼链（由近到远逗号分隔，末端视作头颅做前庭头稳；留空自动识别）。"
+          },
+          "tailChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选尾部骨骼链（由近到远逗号分隔；留空自动识别）。"
+          },
+          "leftWingChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选左翼主骨链（如 wing_shoulder_l,wing_arm_l,wing_forearm_l,wing_fan_l；留空自动识别）。"
+          },
+          "rightWingChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选右翼主骨链（留空自动识别）。"
+          },
+          "leftForeChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选左前肢骨链（留空自动识别）。"
+          },
+          "rightForeChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选右前肢骨链（留空自动识别）。"
+          },
+          "leftHindChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选左后肢骨链（留空自动识别）。"
+          },
+          "rightHindChain": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "可选右后肢骨链（留空自动识别）。"
+          },
+          "multiLegLeftChains": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "multileg_gait 可选左侧多条步足链（每条步足内部逗号分隔，多条步足之间分号分隔）。"
+          },
+          "multiLegRightChains": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "multileg_gait 可选右侧多条步足链（分号分隔）。"
+          }
         },
-        "required": ["creatureName", "relativeXmlPath", "animDefName", "preset"]
+        "required": [
+          "creatureName",
+          "relativeXmlPath",
+          "animDefName",
+          "preset"
+        ]
       }
     },
     {
@@ -489,7 +614,10 @@
             "description": "是否在画面上叠加绘制骨骼枢轴点标记以便排查对位，默认 false。"
           }
         },
-        "required": ["creatureName", "animDefName"]
+        "required": [
+          "creatureName",
+          "animDefName"
+        ]
       }
     },
     {
@@ -516,7 +644,9 @@
             "description": "可选深层内部黑墨占比上限（如 '1.0'；留空不强制拦截）。"
           }
         },
-        "required": ["creatureName"]
+        "required": [
+          "creatureName"
+        ]
       }
     },
     {
@@ -532,7 +662,9 @@
             "description": "要热注入的生物工作区名称。"
           }
         },
-        "required": ["creatureName"]
+        "required": [
+          "creatureName"
+        ]
       }
     },
     {
@@ -561,11 +693,17 @@
           },
           "faction": {
             "type": "string",
-            "enum": ["wild", "player", "hostile"],
+            "enum": [
+              "wild",
+              "player",
+              "hostile"
+            ],
             "description": "阵营归属：wild（默认野生）、player（玩家殖民地）、hostile（敌对派系）。"
           }
         },
-        "required": ["pawnKindDefName"]
+        "required": [
+          "pawnKindDefName"
+        ]
       }
     },
     {
@@ -590,7 +728,9 @@
             "description": "返回条数上限，默认 20。"
           }
         },
-        "required": ["query"]
+        "required": [
+          "query"
+        ]
       }
     },
     {
@@ -613,7 +753,9 @@
             "description": "可选逗号分隔字段名，如 'race,statBases,tools,comps'；留空返回概览与 nonEmptyOutline。"
           }
         },
-        "required": ["defName"]
+        "required": [
+          "defName"
+        ]
       }
     },
     {
@@ -629,7 +771,12 @@
           },
           "scope": {
             "type": "string",
-            "enum": ["all", "defs", "patches", "languages"],
+            "enum": [
+              "all",
+              "defs",
+              "patches",
+              "languages"
+            ],
             "description": "检索范围，默认 all。"
           },
           "modFilter": {
@@ -649,7 +796,9 @@
             "description": "最大返回匹配片段数，默认 25。"
           }
         },
-        "required": ["keyword"]
+        "required": [
+          "keyword"
+        ]
       }
     },
     {
@@ -680,7 +829,10 @@
             "description": "读取行数（1-160），默认 80。"
           }
         },
-        "required": ["packageId", "relativeXmlPath"]
+        "required": [
+          "packageId",
+          "relativeXmlPath"
+        ]
       }
     },
     {

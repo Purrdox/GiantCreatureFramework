@@ -6,7 +6,7 @@
     },
     {
       "name": "sprite_prompts_and_matting",
-      "summary": "内置画风 1 提示词指定格式、绿幕抠图与 512x512 贴图工具使用说明。"
+      "summary": "内置画风 1（工业）/画风 2（动物厚涂）提示词指定格式、绿幕抠图与 512x512 贴图工具使用说明。"
     },
     {
       "name": "rig_body_and_anim_xml",

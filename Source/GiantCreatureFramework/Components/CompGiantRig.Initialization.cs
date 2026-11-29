@@ -77,6 +77,9 @@ namespace GiantCreatureFramework
 
             alphaMasksLoaded = false;
             alphaMasksLoadedRigDef = null;
+            cachedRestOccupiedCells = -1;
+            cachedOccupiedCellsRigDef = null;
+            cachedOccupiedCellsUsedMasks = false;
             worldPosesSolvedSerial = 0u;
             lastMissingMaskSnapshot = null;
 
@@ -772,6 +775,9 @@ namespace GiantCreatureFramework
             buffersInitializedRigDef = null;
             alphaMasksLoaded = false;
             alphaMasksLoadedRigDef = null;
+            cachedRestOccupiedCells = -1;
+            cachedOccupiedCellsRigDef = null;
+            cachedOccupiedCellsUsedMasks = false;
             worldPosesSolvedSerial = 0u;
             evalPoses = null;
             turnBlendPoses = null;

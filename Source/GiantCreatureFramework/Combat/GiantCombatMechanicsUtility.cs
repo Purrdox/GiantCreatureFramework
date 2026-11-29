@@ -31,6 +31,22 @@ namespace GiantCreatureFramework
             explosionStruckBonesTable.Clear();
         }
 
+        public static void NotifyExplosionPrimaryBoneRouted(Explosion explosion, Pawn giant, int boneIdx)
+        {
+            if (explosion == null || giant == null)
+            {
+                return;
+            }
+            Dictionary<int, HashSet<int>> struckBonesByGiantId = explosionStruckBonesTable.GetOrCreateValue(explosion);
+            int giantId = giant.thingIDNumber;
+            if (!struckBonesByGiantId.TryGetValue(giantId, out HashSet<int> struckBones))
+            {
+                struckBones = new HashSet<int>();
+                struckBonesByGiantId[giantId] = struckBones;
+            }
+            struckBones.Add(boneIdx >= 0 ? boneIdx : 0);
+        }
+
         private static readonly MethodInfo ExplosionDamageThingMethod =
             AccessTools.Method(typeof(DamageWorker), "ExplosionDamageThing", new[]
             {
@@ -1083,10 +1099,7 @@ namespace GiantCreatureFramework
 
                 if (!damagedThings.Contains(giant))
                 {
-                    if (boneIdx >= 0)
-                    {
-                        struckBones.Add(boneIdx);
-                    }
+                    struckBones.Add(boneIdx >= 0 ? boneIdx : 0);
                     BodyPartRecord part = comp.GetBodyPartForBone(boneIdx);
                     PendingBoneHitContext.ScopeState hitScope = PendingBoneHitContext.Push(giant, comp, boneIdx, part, cell.ToVector3Shifted());
                     try
@@ -1103,6 +1116,10 @@ namespace GiantCreatureFramework
                     finally
                     {
                         PendingBoneHitContext.Pop(in hitScope);
+                        if (!damagedThings.Contains(giant))
+                        {
+                            damagedThings.Add(giant);
+                        }
                     }
                     continue;
                 }
@@ -1163,6 +1180,634 @@ namespace GiantCreatureFramework
                     giant.TakeDamage(limbBlastDinfo);
                 }
             }
+        }
+
+        // =========================================================================
+        // Occupied-Cell Natural Healing, Immunity Scaling, Infection & Tending
+        // =========================================================================
+
+        [ThreadStatic]
+        private static GiantFootprintData restPoseFootprintScratch;
+
+        [ThreadStatic]
+        private static List<Hediff> tendCandidateScratch;
+
+        [ThreadStatic]
+        private static List<Hediff_Injury> carryoverInjuryScratch;
+
+        public static bool IsBiologicalGiantForHealing(Pawn pawn, CompGiantRig comp)
+        {
+            if (pawn == null || comp == null || comp.RigDef == null)
+            {
+                return false;
+            }
+            if (GiantVehicleBehaviorGuard.IsVehiclePawn(pawn, out _, out _))
+            {
+                return false;
+            }
+            RaceProperties rp = pawn.RaceProps;
+            if (rp == null)
+            {
+                return false;
+            }
+            if (rp.FleshType != null)
+            {
+                if (rp.IsMechanoid)
+                {
+                    return false;
+                }
+                return rp.IsFlesh || rp.IsAnomalyEntity;
+            }
+            return true;
+        }
+
+        public static float ComputeOccupiedCellNaturalHealingFactor(int occupiedCells, GiantRigDef rigDef = null)
+        {
+            float mult = rigDef != null ? Mathf.Max(0f, rigDef.naturalHealingFactorMultiplier) : 1.0f;
+            if (mult <= 0f)
+            {
+                return 1.0f;
+            }
+            int cells = Mathf.Max(1, occupiedCells);
+            if (cells <= 1)
+            {
+                return 1.0f;
+            }
+            float baseCurve = Mathf.Clamp(1.0f + 0.28f * (Mathf.Sqrt(cells) - 1.0f), 1.0f, 5.5f);
+            return Mathf.Max(0.1f, 1.0f + (baseCurve - 1.0f) * mult);
+        }
+
+        public static float ComputeOccupiedCellImmunityGainFactor(int occupiedCells, GiantRigDef rigDef = null)
+        {
+            float mult = rigDef != null ? Mathf.Max(0f, rigDef.immunityGainFactorMultiplier) : 1.0f;
+            if (mult <= 0f)
+            {
+                return 1.0f;
+            }
+            int cells = Mathf.Max(1, occupiedCells);
+            if (cells <= 1)
+            {
+                return 1.0f;
+            }
+            float baseCurve = Mathf.Clamp(1.0f + 0.075f * (Mathf.Sqrt(cells) - 1.0f), 1.0f, 2.25f);
+            return Mathf.Max(0.1f, 1.0f + (baseCurve - 1.0f) * mult);
+        }
+
+        public static int ComputeRestPoseOccupiedCellCount(
+            GiantRigDef rigDef,
+            ReadOnlySpan<TextureAlphaMask> masks,
+            GiantFootprintData liveFootprint,
+            Pawn pawn,
+            out bool usedOpaqueMasks)
+        {
+            usedOpaqueMasks = false;
+            if (rigDef == null)
+            {
+                return 1;
+            }
+
+            BoneNodeDef[] nodes = rigDef.SortedNodes;
+            int nodeCount = nodes != null ? nodes.Length : 0;
+            if (nodeCount == 0)
+            {
+                float fallbackBs = pawn?.RaceProps != null ? Mathf.Max(1f, pawn.RaceProps.baseBodySize) : 1f;
+                return Mathf.Max(1, Mathf.RoundToInt(fallbackBs * fallbackBs));
+            }
+
+            var localPoses = new BoneLocalPose[nodeCount];
+            var zeroMissing = new bool[nodeCount];
+            var worldPoses = new BoneWorldPose[nodeCount];
+
+            if (rigDef.idleAnim != null)
+            {
+                rigDef.idleAnim.EvaluateInto(rigDef, 0f, localPoses);
+            }
+            else
+            {
+                for (int i = 0; i < nodeCount; i++)
+                {
+                    localPoses[i] = BoneLocalPose.Identity;
+                }
+            }
+
+            SkeletalKinematics.SolveWorldPoses(rigDef, new Vector2(64.5f, 64.5f), 0f, localPoses, zeroMissing, worldPoses);
+
+            bool hasOpaqueMask = false;
+            for (int i = 0; i < masks.Length && i < nodeCount; i++)
+            {
+                if (masks[i] != null && masks[i].HasAnyOpaquePixels)
+                {
+                    hasOpaqueMask = true;
+                    break;
+                }
+            }
+
+            if (hasOpaqueMask)
+            {
+                GiantFootprintData scratch = restPoseFootprintScratch ??= new GiantFootprintData();
+                scratch.Rebuild(rigDef, worldPoses, masks, new IntVec3(64, 0, 64));
+                if (scratch.hitCells.Count > 0)
+                {
+                    usedOpaqueMasks = true;
+                    return scratch.hitCells.Count;
+                }
+            }
+
+            if (liveFootprint != null && liveFootprint.hitCells.Count > 0)
+            {
+                return liveFootprint.hitCells.Count;
+            }
+
+            int minCX = int.MaxValue;
+            int maxCX = int.MinValue;
+            int minCZ = int.MaxValue;
+            int maxCZ = int.MinValue;
+            bool anyQuad = false;
+            for (int i = 0; i < nodeCount; i++)
+            {
+                BoneNodeDef node = nodes[i];
+                ref readonly BoneWorldPose pose = ref worldPoses[i];
+                if (!pose.visible || (!node.contributesToHitbox && !node.contributesToCollision) || pose.worldSize.x <= 1e-3f || pose.worldSize.y <= 1e-3f)
+                {
+                    continue;
+                }
+                Vector2 c0 = pose.UVToWorldXZ(0.12f, 0.12f);
+                Vector2 c1 = pose.UVToWorldXZ(0.88f, 0.12f);
+                Vector2 c2 = pose.UVToWorldXZ(0.88f, 0.88f);
+                Vector2 c3 = pose.UVToWorldXZ(0.12f, 0.88f);
+                int x0 = Mathf.FloorToInt(Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x)));
+                int x1 = Mathf.FloorToInt(Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x)));
+                int z0 = Mathf.FloorToInt(Mathf.Min(Mathf.Min(c0.y, c1.y), Mathf.Min(c2.y, c3.y)));
+                int z1 = Mathf.FloorToInt(Mathf.Max(Mathf.Max(c0.y, c1.y), Mathf.Max(c2.y, c3.y)));
+                if (x0 < minCX) minCX = x0;
+                if (x1 > maxCX) maxCX = x1;
+                if (z0 < minCZ) minCZ = z0;
+                if (z1 > maxCZ) maxCZ = z1;
+                anyQuad = true;
+            }
+
+            if (anyQuad && maxCX >= minCX && maxCZ >= minCZ)
+            {
+                int geometricCells = 0;
+                minCX = Mathf.Max(0, minCX);
+                maxCX = Mathf.Min(128, maxCX);
+                minCZ = Mathf.Max(0, minCZ);
+                maxCZ = Mathf.Min(128, maxCZ);
+                for (int cz = minCZ; cz <= maxCZ; cz++)
+                {
+                    float wz = cz + 0.5f;
+                    for (int cx = minCX; cx <= maxCX; cx++)
+                    {
+                        float wx = cx + 0.5f;
+                        for (int i = 0; i < nodeCount; i++)
+                        {
+                            BoneNodeDef node = nodes[i];
+                            ref readonly BoneWorldPose pose = ref worldPoses[i];
+                            if (!pose.visible || (!node.contributesToHitbox && !node.contributesToCollision))
+                            {
+                                continue;
+                            }
+                            if (pose.TryWorldToUV(wx, wz, out float u, out float v)
+                                && u >= 0.12f && u <= 0.88f && v >= 0.12f && v <= 0.88f)
+                            {
+                                geometricCells++;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (geometricCells > 0)
+                {
+                    return geometricCells;
+                }
+            }
+
+            float bs = pawn?.RaceProps != null ? Mathf.Max(1f, pawn.RaceProps.baseBodySize) : 1f;
+            return Mathf.Max(1, Mathf.RoundToInt(bs * bs));
+        }
+
+        public static float EvaluateVanillaInfectionSeverityFactor(float severity)
+        {
+            if (severity <= 1f)
+            {
+                return 0.1f;
+            }
+            if (severity >= 12f)
+            {
+                return 1f;
+            }
+            return Mathf.Lerp(0.1f, 1f, (severity - 1f) / 11f);
+        }
+
+        public static float ComputeGiantInjuryInfectionPostAddKeepChance(
+            Pawn pawn,
+            CompGiantRig comp,
+            Hediff parentInjury,
+            float partMaxHp,
+            bool fromScaria)
+        {
+            if (fromScaria || parentInjury == null || !IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return 1f;
+            }
+
+            float effectivePartMax = Mathf.Max(40f, partMaxHp);
+            float minInfectableSeverity = Mathf.Max(1.5f, effectivePartMax * 0.025f);
+            if (parentInjury.Severity < minInfectableSeverity)
+            {
+                return 0f;
+            }
+
+            float keepChance = 1f;
+            if (pawn.RaceProps != null)
+            {
+                bool isAnimal = pawn.RaceProps.FleshType != null
+                    ? pawn.RaceProps.Animal
+                    : pawn.RaceProps.intelligence == Intelligence.Animal;
+                if (!isAnimal)
+                {
+                    keepChance *= 0.1f;
+                }
+            }
+
+            BodyPartRecord core = comp.GetLinkedBodyPartRecord(0) ?? pawn.RaceProps?.body?.corePart;
+            float coreBaseHp = core?.def != null ? Mathf.Max(40f, core.def.hitPoints) : 40f;
+            float divisor = ComputeGiantPainNormalizationDivisor(comp, coreBaseHp);
+            keepChance /= Mathf.Max(1f, divisor);
+            return Mathf.Clamp01(keepChance);
+        }
+
+        public static float ComputeGiantMakeInfectionKeepChance(
+            Pawn pawn,
+            CompGiantRig comp,
+            Hediff parentInjury,
+            float partMaxHp,
+            bool fromScaria,
+            bool alreadyHasActiveWoundInfection)
+        {
+            if (fromScaria || parentInjury == null || !IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return 1f;
+            }
+            if (alreadyHasActiveWoundInfection)
+            {
+                return 0f;
+            }
+
+            float effectivePartMax = Mathf.Max(40f, partMaxHp);
+            float equivalentHumanSeverity = parentInjury.Severity * (40f / effectivePartMax);
+            float rawFactor = EvaluateVanillaInfectionSeverityFactor(parentInjury.Severity);
+            float eqFactor = EvaluateVanillaInfectionSeverityFactor(equivalentHumanSeverity);
+            if (rawFactor <= 0.001f)
+            {
+                return 1f;
+            }
+            return Mathf.Clamp01(eqFactor / rawFactor);
+        }
+
+        public static float ComputeGiantHediffTendPriority(
+            Pawn pawn,
+            CompGiantRig comp,
+            Hediff hediff,
+            float vanillaPriority)
+        {
+            if (pawn == null || comp?.RigDef == null || hediff == null)
+            {
+                return vanillaPriority;
+            }
+
+            if (!(hediff is Hediff_Injury) && !(hediff is Hediff_MissingPart))
+            {
+                HediffComp_TendDuration td = hediff.TryGetComp<HediffComp_TendDuration>();
+                bool shrinksWithTend = td?.TProps != null && td.TProps.severityPerDayTended < 0f;
+                bool isLethalDisease = (hediff.def != null && hediff.def.lethalSeverity > 0f) || hediff.IsAnyStageLifeThreatening();
+                if (shrinksWithTend && isLethalDisease && !hediff.FullyImmune())
+                {
+                    return Mathf.Max(vanillaPriority, 0.85f + Mathf.Clamp01(hediff.Severity) * 0.50f);
+                }
+                return vanillaPriority;
+            }
+
+            if (!comp.RigDef.enableLimbPartDamageRouting)
+            {
+                return vanillaPriority;
+            }
+
+            float priority = 0f;
+            HediffStage curStage = hediff.CurStage;
+            if (curStage != null && curStage.lifeThreatening)
+            {
+                priority = 1f;
+            }
+            float normalizedBleed = NormalizeGiantBleedRate(pawn, comp, hediff.BleedRate);
+            priority = Mathf.Max(priority, normalizedBleed * 1.5f);
+            HediffComp_TendDuration injuryTd = hediff.TryGetComp<HediffComp_TendDuration>();
+            if (injuryTd?.TProps != null && injuryTd.TProps.severityPerDayTended < 0f)
+            {
+                priority = Mathf.Max(priority, 0.025f);
+            }
+            return priority;
+        }
+
+        public static float ResolveSafeHealthScale(Pawn pawn)
+        {
+            if (pawn == null)
+            {
+                return 1f;
+            }
+            if (pawn.ageTracker != null)
+            {
+                return Mathf.Max(0.1f, pawn.HealthScale);
+            }
+            if (pawn.RaceProps != null)
+            {
+                return Mathf.Max(0.1f, pawn.RaceProps.baseHealthScale);
+            }
+            return 1f;
+        }
+
+        public static float ComputeGiantTendInjuryBatchCap(Pawn patient, CompGiantRig comp, bool usingMedicine)
+        {
+            if (!IsBiologicalGiantForHealing(patient, comp))
+            {
+                return usingMedicine ? 20f : 0f;
+            }
+            float healthScale = Mathf.Max(1f, ResolveSafeHealthScale(patient));
+            return (usingMedicine ? 20f : 6f) * healthScale;
+        }
+
+        public static void ExpandGiantOptimalHediffsToTend(
+            Pawn patient,
+            CompGiantRig comp,
+            bool usingMedicine,
+            List<Hediff> outHediffsToTend,
+            List<Hediff> tendableHediffsInTendPriorityOrder)
+        {
+            if (outHediffsToTend == null
+                || outHediffsToTend.Count == 0
+                || !(outHediffsToTend[0] is Hediff_Injury)
+                || !IsBiologicalGiantForHealing(patient, comp))
+            {
+                return;
+            }
+
+            float batchCap = ComputeGiantTendInjuryBatchCap(patient, comp, usingMedicine);
+            if (batchCap <= 20f && usingMedicine)
+            {
+                return;
+            }
+
+            List<Hediff> sourceOrdered = tendableHediffsInTendPriorityOrder;
+            if (sourceOrdered == null)
+            {
+                List<Hediff> allHediffs = patient.health?.hediffSet?.hediffs;
+                if (allHediffs == null || allHediffs.Count <= outHediffsToTend.Count)
+                {
+                    return;
+                }
+                List<Hediff> scratch = tendCandidateScratch ??= new List<Hediff>(32);
+                scratch.Clear();
+                for (int i = 0; i < allHediffs.Count; i++)
+                {
+                    Hediff h = allHediffs[i];
+                    if (h != null && h.TendableNow())
+                    {
+                        scratch.Add(h);
+                    }
+                }
+                TendUtility.SortByTendPriority(scratch);
+                sourceOrdered = scratch;
+            }
+
+            float currentSeveritySum = 0f;
+            for (int i = 0; i < outHediffsToTend.Count; i++)
+            {
+                if (outHediffsToTend[i] != null)
+                {
+                    currentSeveritySum += outHediffsToTend[i].Severity;
+                }
+            }
+
+            for (int i = 0; i < sourceOrdered.Count; i++)
+            {
+                if (!(sourceOrdered[i] is Hediff_Injury cand) || outHediffsToTend.Contains(cand))
+                {
+                    continue;
+                }
+                if (currentSeveritySum + cand.Severity <= batchCap)
+                {
+                    currentSeveritySum += cand.Severity;
+                    outHediffsToTend.Add(cand);
+                }
+            }
+
+            tendCandidateScratch?.Clear();
+        }
+
+        public static float DistributeLeftoverInjuryHealing(
+            Pawn pawn,
+            float leftoverNaturalHeal,
+            float leftoverTendedHeal)
+        {
+            if (pawn?.health?.hediffSet?.hediffs == null || pawn.Dead)
+            {
+                return 0f;
+            }
+
+            float totalApplied = 0f;
+            List<Hediff_Injury> scratch = carryoverInjuryScratch ??= new List<Hediff_Injury>(32);
+
+            if (leftoverNaturalHeal > 0.001f)
+            {
+                scratch.Clear();
+                List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
+                for (int i = 0; i < hediffs.Count; i++)
+                {
+                    if (hediffs[i] is Hediff_Injury inj && inj.CanHealNaturally())
+                    {
+                        scratch.Add(inj);
+                    }
+                }
+                float rem = leftoverNaturalHeal;
+                for (int i = 0; i < scratch.Count && rem > 0.001f; i++)
+                {
+                    Hediff_Injury inj = scratch[i];
+                    if (inj == null || inj.Severity <= 0f)
+                    {
+                        continue;
+                    }
+                    float step = Mathf.Min(rem, inj.Severity);
+                    inj.Heal(step);
+                    rem -= step;
+                    totalApplied += step;
+                }
+                scratch.Clear();
+            }
+
+            if (leftoverTendedHeal > 0.001f && !pawn.Dead)
+            {
+                scratch.Clear();
+                List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
+                for (int i = 0; i < hediffs.Count; i++)
+                {
+                    if (hediffs[i] is Hediff_Injury inj && inj.CanHealFromTending())
+                    {
+                        scratch.Add(inj);
+                    }
+                }
+                float rem = leftoverTendedHeal;
+                for (int i = 0; i < scratch.Count && rem > 0.001f; i++)
+                {
+                    Hediff_Injury inj = scratch[i];
+                    if (inj == null || inj.Severity <= 0f)
+                    {
+                        continue;
+                    }
+                    float step = Mathf.Min(rem, inj.Severity);
+                    inj.Heal(step);
+                    rem -= step;
+                    totalApplied += step;
+                }
+                scratch.Clear();
+            }
+
+            return totalApplied;
+        }
+
+        public static bool IsActivelyTendingGiant(Pawn smallActor, Thing giantOrCorpse)
+        {
+            if (smallActor == null || giantOrCorpse == null || smallActor == giantOrCorpse)
+            {
+                return false;
+            }
+            Verse.AI.Job curJob = smallActor.CurJob;
+            if (curJob?.def == null)
+            {
+                return false;
+            }
+            bool isTendJob = curJob.def == JobDefOf.TendPatient
+                || string.Equals(curJob.def.defName, "TendPatient", StringComparison.Ordinal);
+            if (!isTendJob)
+            {
+                return false;
+            }
+            return curJob.targetA.HasThing && curJob.targetA.Thing == giantOrCorpse;
+        }
+
+        public static bool HasFriendlyDoctorActivelyTending(Pawn patient)
+        {
+            if (patient == null || !patient.Spawned || patient.Map?.mapPawns == null)
+            {
+                return false;
+            }
+            IReadOnlyList<Pawn> allPawns = patient.Map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < allPawns.Count; i++)
+            {
+                Pawn cand = allPawns[i];
+                if (cand != null
+                    && cand != patient
+                    && !cand.Dead
+                    && !cand.Downed
+                    && !cand.HostileTo(patient)
+                    && IsActivelyTendingGiant(cand, patient))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool ShouldBiologicalGiantRestOnGroundForMedical(
+            Pawn pawn,
+            CompGiantRig comp,
+            bool requireUrgentOrActiveDoctor)
+        {
+            if (!IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return false;
+            }
+            if (!pawn.Spawned || pawn.Dead || pawn.Downed || pawn.Drafted || pawn.InMentalState)
+            {
+                return false;
+            }
+            if (pawn.Faction == null || pawn.Faction != Faction.OfPlayerSilentFail)
+            {
+                return false;
+            }
+            if (comp.IsAirborneOrTakingOff || comp.IsFlyingEntry)
+            {
+                return false;
+            }
+            if (pawn.mindState?.enemyTarget != null || pawn.mindState?.meleeThreat != null)
+            {
+                return false;
+            }
+            if (pawn.needs?.food != null && pawn.needs.food.Starving)
+            {
+                return false;
+            }
+            if (RestUtility.DisturbancePreventsLyingDown(pawn))
+            {
+                return false;
+            }
+
+            if (HasFriendlyDoctorActivelyTending(pawn))
+            {
+                return true;
+            }
+            if (HealthAIUtility.ShouldBeTendedNowByPlayer(pawn)
+                || (pawn.health?.hediffSet != null && pawn.health.hediffSet.HasImmunizableNotImmuneHediff()))
+            {
+                return true;
+            }
+            if (!requireUrgentOrActiveDoctor && HealthAIUtility.ShouldSeekMedicalRest(pawn))
+            {
+                float syncedHp = GiantBossHealthBarHUD.ComputeSynchronizedGiantHealthPercent(pawn, comp);
+                return syncedHp < 0.88f;
+            }
+            return false;
+        }
+
+        public static Verse.AI.Job TryCreateGroundMedicalLayDownJob(Pawn pawn)
+        {
+            if (pawn == null || !pawn.Spawned || pawn.Map == null || JobDefOf.LayDown == null)
+            {
+                return null;
+            }
+
+            Map map = pawn.Map;
+            IntVec3 chosen = IntVec3.Invalid;
+            if (pawn.Position.InBounds(map)
+                && pawn.Position.Standable(map)
+                && Verse.AI.ReservationUtility.CanReserve(pawn, pawn.Position))
+            {
+                chosen = pawn.Position;
+            }
+            else
+            {
+                int count = GenRadial.NumCellsInRadius(3f);
+                for (int i = 1; i < count; i++)
+                {
+                    IntVec3 cand = pawn.Position + GenRadial.RadialPattern[i];
+                    if (cand.InBounds(map)
+                        && !cand.IsForbidden(pawn)
+                        && cand.Standable(map)
+                        && Verse.AI.ReservationUtility.CanReserveAndReach(pawn, cand, Verse.AI.PathEndMode.OnCell, Danger.Deadly))
+                    {
+                        chosen = cand;
+                        break;
+                    }
+                }
+            }
+
+            if (!chosen.IsValid)
+            {
+                return null;
+            }
+
+            Verse.AI.Job job = JobMaker.MakeJob(JobDefOf.LayDown, chosen);
+            job.checkOverrideOnExpire = true;
+            return job;
         }
     }
 }

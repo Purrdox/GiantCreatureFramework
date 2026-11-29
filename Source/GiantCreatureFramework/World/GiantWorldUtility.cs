@@ -338,7 +338,13 @@ namespace GiantCreatureFramework
                 {
                     if (giant.GetDirectlyHeldThings().Remove(pawn)) GiantFastLookup.TryGetRig(pawn)?.EndWorldSimulation();
                     if (giant.Spawned) giant.Destroy();
-                    if (!pawn.Spawned && !pawn.Destroyed) GenSpawn.Spawn(pawn, position, map, rotation);
+                    if (!pawn.Spawned && !pawn.Destroyed)
+                    {
+                        using (GiantEntryUtility.EnterBypassScope())
+                        {
+                            GenSpawn.Spawn(pawn, position, map, rotation);
+                        }
+                    }
                     if (drafted && pawn.drafter != null) pawn.drafter.Drafted = true;
                 }
             }

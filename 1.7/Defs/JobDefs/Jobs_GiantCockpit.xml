@@ -6,4 +6,11 @@
     <reportString>boarding TargetA.</reportString>
     <allowOpportunisticPrefix>false</allowOpportunisticPrefix>
   </JobDef>
+
+  <JobDef>
+    <defName>GCF_LoadGiantInventory</defName>
+    <driverClass>GiantCreatureFramework.JobDriver_LoadGiantInventory</driverClass>
+    <reportString>loading TargetA into TargetB.</reportString>
+    <allowOpportunisticPrefix>true</allowOpportunisticPrefix>
+  </JobDef>
 </Defs>

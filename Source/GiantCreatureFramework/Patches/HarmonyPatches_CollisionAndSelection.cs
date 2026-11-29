@@ -2211,5 +2211,30 @@ namespace GiantCreatureFramework
                 __result = true;
             }
         }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(JobGiver_PatientGoToBed), "TryGiveJob")]
+        public static void JobGiver_PatientGoToBed_TryGiveJob_Postfix(
+            JobGiver_PatientGoToBed __instance,
+            Pawn pawn,
+            ref Job __result)
+        {
+            if (__result != null || GiantFastLookup.IsEmpty || pawn == null || !pawn.Spawned)
+            {
+                return;
+            }
+            if (!(GiantFastLookup.TryGetRig(pawn) is CompGiantRig rig))
+            {
+                return;
+            }
+            bool urgentOnly = __instance != null && __instance.urgentOnly;
+            if (GiantCombatMechanicsUtility.ShouldBiologicalGiantRestOnGroundForMedical(
+                pawn,
+                rig,
+                requireUrgentOrActiveDoctor: urgentOnly))
+            {
+                __result = GiantCombatMechanicsUtility.TryCreateGroundMedicalLayDownJob(pawn);
+            }
+        }
     }
 }

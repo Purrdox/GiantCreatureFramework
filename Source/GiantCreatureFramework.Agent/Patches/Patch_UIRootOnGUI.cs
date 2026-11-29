@@ -64,6 +64,7 @@ public static class Patch_UIRootUpdate
 /// while the terminal window is closed. Invoked directly by MainButtonWorker_AuthoringTerminal.DoButton
 /// (no global Harmony patch on MainButtonWorker.DoButton).
 /// </summary>
+[StaticConstructorOnStartup]
 public static class Patch_MainButtonWorker_DoButton
 {
     private const string TargetDefName = "GCF_AuthoringTerminal_MainTab";

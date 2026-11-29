@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>Отображает на карте контуры клеток попаданий по альфа-карте (зелёные) гигантских юнитов.</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>Показывать скелет</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>Отображает на карте шарниры костей, связи родитель-потомок, непрерывные кривые и векторы эмиттеров.</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_EnableCameraShake>Включить тряску камеры от исполинов</GCF_Setting_EnableCameraShake>
+  <GCF_Setting_EnableCameraShake_Desc>Включает тряску камеры при шагах, приземлении, ударах способностей, отсечении конечностей и гибели гигантских юнитов (по умолчанию выкл.).</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>Включить панель отладки</GCF_Setting_EnableDebugPanel>
   <GCF_Setting_EnableDebugPanel_Desc>Отображает в игре плавающую кнопку панели отладки; при отключении немедленно скрывает кнопку и закрывает открытую панель.</GCF_Setting_EnableDebugPanel_Desc>
   <GCF_Setting_OpenDebugPanel>Открыть панель отладки</GCF_Setting_OpenDebugPanel>
@@ -168,4 +170,18 @@
   <GCF_AquaticWorldFail_InvalidDestination>Чисто водный исполин или корабль не может двигаться по материковой суше (выберите океан, озеро, побережье или реку).</GCF_AquaticWorldFail_InvalidDestination>
   <GCF_AquaticWorldFail_NoWaterRoute>Нет связанного водного или прибрежного маршрута до цели.</GCF_AquaticWorldFail_NoWaterRoute>
   <GCF_AquaticFail_NoWaterOnMap>На этой карте нет подходящей воды для размещения водного юнита или корабля.</GCF_AquaticFail_NoWaterOnMap>
+  <GCF_Stat_GiantBodyScaleFactor>Исполинское телосложение ({0} кл.)</GCF_Stat_GiantBodyScaleFactor>
+  <GCF_Tab_Provisions>Припасы</GCF_Tab_Provisions>
+  <GCF_Provisions_LoadBtn>Загрузить...</GCF_Provisions_LoadBtn>
+  <GCF_Provisions_DropAllBtn>Выгрузить всё</GCF_Provisions_DropAllBtn>
+  <GCF_Provisions_SectionCrewPolicies>Режим экипажа</GCF_Provisions_SectionCrewPolicies>
+  <GCF_Provisions_SectionCargo>Инвентарь</GCF_Provisions_SectionCargo>
+  <GCF_Provisions_ConsumeBtn>Принять</GCF_Provisions_ConsumeBtn>
+  <GCF_Provisions_CannotConsume>Нельзя употребить</GCF_Provisions_CannotConsume>
+  <GCF_Provisions_CannotConsumeTeetotaler>Трезвенник</GCF_Provisions_CannotConsumeTeetotaler>
+  <GCF_Provisions_ConfirmAbandon>Бросить {0}?</GCF_Provisions_ConfirmAbandon>
+  <GCF_Provisions_TooHeavy>Слишком тяжело.</GCF_Provisions_TooHeavy>
+  <GCF_FloatMenu_LoadIntoGiantCount>Загрузить {0} в {1} ({2})</GCF_FloatMenu_LoadIntoGiantCount>
+  <GCF_FloatMenu_LoadIntoGiantSlider>Загрузить {0} в {1}...</GCF_FloatMenu_LoadIntoGiantSlider>
+  <GCF_FloatMenu_LoadIntoGiantDisabled>Нельзя загрузить {0} в {1}: {2}</GCF_FloatMenu_LoadIntoGiantDisabled>
 </LanguageData>

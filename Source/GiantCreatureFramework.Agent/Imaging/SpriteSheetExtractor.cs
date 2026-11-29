@@ -24,7 +24,7 @@ public sealed record ExtractedSheetPart
 /// regions not reached by the flood are interior cavities and are either kept
 /// transparent or filled, depending on the options. Strong-green fringe pixels
 /// on the 1-pixel outer edge band are peeled, green spill is capped on every
-/// foreground pixel, the outer edge band is darkened toward ink, tiny loose
+/// foreground pixel, the outer edge band is optionally darkened toward ink, tiny loose
 /// islands are removed, and opaque RGB values are propagated outward into the
 /// transparent margin so bilinear sampling never reads pure black or green.
 /// </summary>
@@ -44,7 +44,8 @@ public static class SpriteSheetExtractor
         int minHoleArea = 180,
         int minIslandArea = 40,
         int cropAlphaThreshold = 8,
-        int bleedIterations = 8)
+        int bleedIterations = 8,
+        bool preservePaintedEdges = false)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         if (columns.HasValue && columns.Value < 1)
@@ -110,7 +111,8 @@ public static class SpriteSheetExtractor
                 greenMin,
                 excessMin,
                 minHoleArea,
-                minIslandArea);
+                minIslandArea,
+                preservePaintedEdges);
 
             if (!columns.HasValue && TrySplitMajorIslands(extracted, bx0, by0, w, h, padPixels, cropAlphaThreshold, minIslandArea, bleedIterations, ref index, results))
             {
@@ -367,7 +369,7 @@ public static class SpriteSheetExtractor
     /// <summary>
     /// Separates a green-screen crop into an RGBA cutout using exterior flood
     /// separation, cavity handling, fringe peeling, spill capping, edge-band
-    /// darkening and loose-island removal, in that order.
+    /// darkening (disabled for painted edges) and loose-island removal, in that order.
     /// </summary>
     internal static RgbaImage ChromaKeyExtract(
         RgbaImage crop,
@@ -376,7 +378,8 @@ public static class SpriteSheetExtractor
         int greenMin,
         int excessMin,
         int minHoleArea,
-        int minIslandArea)
+        int minIslandArea,
+        bool preservePaintedEdges = false)
     {
         int w = crop.Width;
         int h = crop.Height;
@@ -541,7 +544,7 @@ public static class SpriteSheetExtractor
                 float cap = Math.Max(rCurrent, bCurrent) + 2.0f;
                 float gNew = (alpha[i] > 0 && greenness[i] > 4) ? Math.Min(gCurrent, cap) : gCurrent;
                 bool darkFringe = edgeBand[i] != 0 && greenness[i] > 8 && alpha[i] > 0;
-                if (darkFringe)
+                if (darkFringe && !preservePaintedEdges)
                 {
                     outB[i] = TruncateToByte(Math.Clamp(bCurrent * 0.45f, 20f, 255f));
                     outG[i] = TruncateToByte(Math.Clamp(gNew * 0.35f, 18f, 255f));

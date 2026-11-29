@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LanguageData>
   <GCF_EnterGiantCockpit.reportString>Садится в TargetA.</GCF_EnterGiantCockpit.reportString>
+  <GCF_LoadGiantInventory.reportString>Загружает TargetA в TargetB.</GCF_LoadGiantInventory.reportString>
 </LanguageData>

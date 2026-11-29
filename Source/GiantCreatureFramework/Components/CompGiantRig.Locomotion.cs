@@ -145,6 +145,233 @@ namespace GiantCreatureFramework
             RebuildFootprintNow(notifyMap: true);
         }
 
+        public void PrepareOffMapEntryAnimation(GiantEntryAnimationDef entryDef, float headingDeg)
+        {
+            if (Pawn == null || RigDef == null)
+            {
+                return;
+            }
+            GiantFastLookup.Register(Pawn, this);
+            EnsureBuffersInitialized();
+            ResolveBodyPartLinks();
+            if (UnityData.IsInMainThread)
+            {
+                WarmTexturesAndMasks();
+            }
+
+            float norm = SkeletalKinematics.NormalizeAngle360(headingDeg);
+            currentHeadingDeg = norm;
+            targetHeadingDeg = norm;
+            flightHeadingDeg = norm;
+            headingInitialized = true;
+            smoothedDesiredLookDeg = norm;
+            smoothedLookInitialized = true;
+            steeringRuntime?.Reset(norm);
+            if (bezierRuntimes != null)
+            {
+                for (int i = 0; i < bezierRuntimes.Length; i++)
+                {
+                    bezierRuntimes[i]?.Reset();
+                }
+            }
+            if (softWhipRuntimes != null)
+            {
+                for (int i = 0; i < softWhipRuntimes.Length; i++)
+                {
+                    softWhipRuntimes[i]?.Reset();
+                }
+            }
+
+            flightEntryActive = false;
+            offMapEntryBankDeg = offMapEntryPitchDeg = 0f;
+            walkCyclePhaseTicks = 0f;
+            oneShotElapsedTicks = 0f;
+            activeOneShotAnim = null;
+
+            GiantAnimDef initialClip = entryDef?.style == GiantEntryStyle.DropPod
+                ? (entryDef.approachAnim ?? RigDef.idleAnim)
+                : (entryDef?.approachAnim ?? RigDef.ActiveFlightLocomotion?.flightLocomotionAnim ?? RigDef.idleAnim);
+            GiantAnimState initialState = entryDef?.style == GiantEntryStyle.DropPod
+                ? GiantAnimState.Idle
+                : GiantAnimState.FlightEntry;
+
+            TransitionToClip(initialClip, initialState);
+            blendDurationTicks = 0f;
+            blendElapsedTicks = 0f;
+            EvaluateCurrentPoseAndPublish(0f);
+        }
+
+        public void StepOffMapEntryAnimationTick(
+            GiantEntryAnimationDef entryDef,
+            float headingDeg,
+            int elapsedTicks,
+            int totalDurationTicks,
+            int ticksToImpact,
+            float movedCellsThisTick)
+            => StepOffMapEntryAnimationTick(entryDef, headingDeg, elapsedTicks, totalDurationTicks,
+                ticksToImpact, movedCellsThisTick, 0f, 0f, GiantEntryFlightPhase.Approach);
+
+        private float offMapEntryBankDeg;
+        private float offMapEntryPitchDeg;
+
+        public void StepOffMapEntryAnimationTick(
+            GiantEntryAnimationDef entryDef, float headingDeg, int elapsedTicks, int totalDurationTicks,
+            int ticksToImpact, float movedCellsThisTick, float bankDeg, float pitchDeg, GiantEntryFlightPhase phase)
+        {
+            if (Pawn == null || RigDef == null)
+            {
+                return;
+            }
+            EnsureBuffersInitialized();
+            offMapEntryBankDeg = bankDeg;
+            offMapEntryPitchDeg = pitchDeg;
+
+            float norm = SkeletalKinematics.NormalizeAngle360(headingDeg);
+            currentHeadingDeg = norm;
+            targetHeadingDeg = norm;
+            flightHeadingDeg = norm;
+            headingInitialized = true;
+            continuousSteeringTicks += 1f;
+            continuousSpinTicks += 1f;
+
+            GiantAnimDef flareClip = entryDef?.flareLandAnim ?? RigDef.ActiveFlightLocomotion?.landingAnim;
+            int flareWindow = entryDef != null ? Mathf.Max(0, entryDef.flareDurationTicks) : 0;
+            if (flareClip != null && flareWindow > 0 && ticksToImpact <= flareWindow)
+            {
+                if (currentClip != flareClip || animState != GiantAnimState.AttackOnce)
+                {
+                    activeOneShotAnim = flareClip;
+                    TransitionToClip(flareClip, GiantAnimState.AttackOnce);
+                    blendDurationTicks = Mathf.Min(10f, flareWindow * 0.30f);
+                }
+                float flareProgress01 = 1f - Mathf.Clamp01((float)Mathf.Max(0, ticksToImpact) / Mathf.Max(1, flareWindow));
+                oneShotElapsedTicks = flareProgress01 * Mathf.Max(1f, flareClip.durationTicks);
+            }
+            else
+            {
+                GiantAnimDef approachClip = entryDef?.style == GiantEntryStyle.DropPod
+                    ? (entryDef.approachAnim ?? RigDef.idleAnim)
+                    : (entryDef?.approachAnim ?? RigDef.ActiveFlightLocomotion?.flightLocomotionAnim ?? RigDef.idleAnim);
+                if (phase == GiantEntryFlightPhase.Maneuver) approachClip = entryDef?.maneuverAnim ?? approachClip;
+                if (phase == GiantEntryFlightPhase.Circle) approachClip = entryDef?.circleAnim ?? approachClip;
+                if (phase == GiantEntryFlightPhase.Dive) approachClip = entryDef?.diveAnim ?? approachClip;
+                GiantAnimState targetState = entryDef?.style == GiantEntryStyle.DropPod
+                    ? GiantAnimState.Idle
+                    : GiantAnimState.FlightEntry;
+                if (phase == GiantEntryFlightPhase.Dive && approachClip?.loop == false) targetState = GiantAnimState.AttackOnce;
+                if (currentClip != approachClip || animState != targetState)
+                {
+                    activeOneShotAnim = null;
+                    TransitionToClip(approachClip, targetState);
+                    blendDurationTicks = 6f;
+                    blendElapsedTicks = 0f;
+                }
+                if (approachClip != null && approachClip.durationTicks > 0.01f)
+                {
+                    if (targetState == GiantAnimState.AttackOnce)
+                        oneShotElapsedTicks = Mathf.InverseLerp(GiantEntryTrajectory.CometDiveStart, GiantEntryTrajectory.CometLandingStart,
+                            elapsedTicks / (float)Mathf.Max(1,totalDurationTicks)) * approachClip.durationTicks;
+                    else
+                    {
+                        float stepRate = entryDef?.style == GiantEntryStyle.SupersonicComet ? 1.45f : 1.15f;
+                        walkCyclePhaseTicks = (walkCyclePhaseTicks + stepRate) % approachClip.durationTicks;
+                    }
+                }
+            }
+
+            currentSteeringCtx = new GiantSteeringContext
+            {
+                DesiredBodyHeadingDeg = norm,
+                DesiredLookHeadingDeg = norm,
+                HasExplicitLookTarget = false,
+                IsCombatTarget = false,
+                IsMoving = movedCellsThisTick > 0.01f,
+                MovedDistanceCells = movedCellsThisTick,
+                AnimState = animState,
+                ContinuousTicks = continuousSteeringTicks,
+                SteeringEnabled = RigDef.steering?.enabled ?? true,
+                IntensityScale = Mathf.Clamp(RigDef.steering?.intensityScale ?? 1.0f, 0.25f, 2.0f),
+                EnableNeckIdleAndGaitArticulation = false
+            };
+
+            EvaluateCurrentPoseAndPublish(1f);
+        }
+
+        public void CompleteOffMapEntryTouchdown(GiantEntryAnimationDef entryDef, float headingDeg)
+        {
+            offMapEntryBankDeg = offMapEntryPitchDeg = 0f;
+            if (Pawn == null || RigDef == null)
+            {
+                return;
+            }
+            EnsureBuffersInitialized();
+
+            flightEntryActive = false;
+            flightEntryCompleted = true;
+            offMapEntryCompleted = true;
+            flightCurrentHeightOffset = 0f;
+
+            float norm = SkeletalKinematics.NormalizeAngle360(headingDeg);
+            currentHeadingDeg = norm;
+            targetHeadingDeg = norm;
+            flightHeadingDeg = norm;
+            headingInitialized = true;
+            smoothedDesiredLookDeg = norm;
+            smoothedLookInitialized = true;
+            steeringRuntime?.Reset(norm);
+
+            int lockoutTicks = Mathf.Max(60, entryDef?.postLandTakeoffLockoutTicks ?? 240);
+            flightLocomotion?.ForceLandedOnGroundFromEntry(this, lockoutTicks);
+            if (flightVehicleLocomotion != null && Pawn.Spawned)
+            {
+                Vector3 sp = Pawn.Position.ToVector3Shifted();
+                flightVehicleLocomotion.Reset(norm, new Vector2(sp.x, sp.z), hasValidPos: true, startAirborne: false);
+            }
+            if (vehicleLocomotion != null && Pawn.Spawned)
+            {
+                Vector3 sp = Pawn.Position.ToVector3Shifted();
+                vehicleLocomotion.Reset(norm, new Vector2(sp.x, sp.z), hasValidPos: true);
+            }
+
+            int foldTicks = Mathf.Max(6, entryDef?.postLandWingFoldTicks ?? 28);
+            flightBlendRemainingTicks = foldTicks;
+            activeOneShotAnim = null;
+            oneShotElapsedTicks = 0f;
+
+            if (entryDef?.postLandAnim != null && !entryDef.postLandAnim.loop)
+            {
+                activeOneShotAnim = entryDef.postLandAnim;
+                TransitionToClip(entryDef.postLandAnim, GiantAnimState.AttackOnce);
+                blendDurationTicks = Mathf.Min(10f, foldTicks);
+            }
+            else
+            {
+                TransitionToClip(RigDef.idleAnim, GiantAnimState.Idle);
+                blendDurationTicks = Mathf.Max(blendDurationTicks, foldTicks);
+            }
+
+            EvaluateCurrentPoseAndPublish(0f);
+            RebuildFootprintNow(notifyMap: true);
+
+            if (Pawn.Spawned && Pawn.Map != null)
+            {
+                Vector3 landPos = Pawn.Position.ToVector3Shifted();
+                float dustScale = Mathf.Clamp(entryDef?.landingDustScale ?? 3.6f, 0.8f, 6.5f);
+                float shake = Mathf.Clamp(entryDef?.landingCameraShake ?? 0.45f, 0f, 2.0f);
+                GiantVfxSystem.SpawnFlightLandingVfx(Pawn, landPos, dustScale * 0.48f, shake);
+
+                if (entryDef?.landingSoundDef != null)
+                {
+                    entryDef.landingSoundDef.PlayOneShot(new TargetInfo(Pawn.Position, Pawn.Map));
+                }
+            }
+
+            if (Pawn.Spawned && !Pawn.Dead && !Pawn.Downed && Pawn.jobs != null && Pawn.jobs.curJob == null)
+            {
+                Pawn.jobs.CheckForJobOverride(0f, ignoreQueue: false);
+            }
+        }
+
         private float ConsumeMovedDistanceCells(out float signedForwardDeltaCells)
         {
             Vector3 curPos = GetSimTickPos(Pawn);
@@ -210,14 +437,6 @@ namespace GiantCreatureFramework
                 return null;
             }
 
-            Verse.AI.Job curJob = Pawn.CurJob;
-            if (curJob != null && curJob.targetA.Thing is Thing jobThing
-                && jobThing.Spawned && jobThing.Map == Pawn.Map
-                && GiantPartCombatRuntime.IsValidHostileThing(Pawn, jobThing))
-            {
-                return jobThing;
-            }
-
             if (partCombat != null && partCombat.HasValidForcedTarget() && partCombat.ForcedTarget.HasThing &&
                 partCombat.ForcedTarget.Thing.Spawned && partCombat.ForcedTarget.Thing.Map == Pawn.Map &&
                 GiantPartCombatRuntime.IsValidHostileThing(Pawn, partCombat.ForcedTarget.Thing))
@@ -225,16 +444,26 @@ namespace GiantCreatureFramework
                 return partCombat.ForcedTarget.Thing;
             }
 
+            Verse.AI.Job curJob = Pawn.CurJob;
+            if (curJob != null && curJob.targetA.Thing is Thing jobThing
+                && jobThing.Spawned && jobThing.Map == Pawn.Map
+                && GiantPartCombatRuntime.IsValidHostileThing(Pawn, jobThing)
+                && (curJob.playerForced || GiantPartCombatUtility.HasClearLineOfSightToTarget(Pawn, this, jobThing)))
+            {
+                return jobThing;
+            }
+
             if (Pawn.mindState?.enemyTarget is Thing enemy
                 && enemy.Spawned
                 && enemy.Map == Pawn.Map
-                && GiantPartCombatRuntime.IsValidHostileThing(Pawn, enemy))
+                && GiantPartCombatRuntime.IsValidHostileThing(Pawn, enemy)
+                && GiantPartCombatUtility.HasClearLineOfSightToTarget(Pawn, this, enemy))
             {
                 return enemy;
             }
 
             Thing provoked = TryGetActiveProvokedTarget();
-            if (provoked != null)
+            if (provoked != null && GiantPartCombatUtility.HasClearLineOfSightToTarget(Pawn, this, provoked))
             {
                 return provoked;
             }

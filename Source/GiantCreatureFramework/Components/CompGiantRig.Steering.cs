@@ -80,6 +80,11 @@ namespace GiantCreatureFramework
             {
                 return false;
             }
+            bool isForcedTarget = partCombat != null && partCombat.HasValidForcedTarget() && partCombat.ForcedTarget.Thing == t;
+            if (!isForcedTarget && !GiantPartCombatUtility.HasClearLineOfSightToTarget(Pawn, this, t))
+            {
+                return false;
+            }
             Vector3 pos = t is Pawn p ? GetSimTickPos(p) : t.DrawPos;
             Vector3 d = pos - simPos;
             d.y = 0f;
@@ -212,6 +217,10 @@ namespace GiantCreatureFramework
                 float ang = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
                 float delta = Mathf.DeltaAngle(bodyHeadingDeg, ang);
                 if (Mathf.Abs(delta) > 65f)
+                {
+                    continue;
+                }
+                if (Pawn.Map != null && !GenSight.LineOfSight(Pawn.Position, other.Position, Pawn.Map, skipFirstCell: true))
                 {
                     continue;
                 }

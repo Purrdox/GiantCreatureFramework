@@ -1052,7 +1052,7 @@ namespace GiantCreatureFramework
                 ignoredThings: ignored,
                 doVisualEffects: !GiantVfxSystem.IsRigVfxEnabled(Pawn),
                 doSoundEffects: empSound != null,
-                screenShakeFactor: 0.9f + CurrentStageIndex * 0.45f);
+                screenShakeFactor: GiantVfxSystem.IsCameraShakeEnabled ? (0.9f + CurrentStageIndex * 0.45f) : 0f);
         }
 
         private void ExecuteStageTransitionBlastWave(GiantPhaseStageDef stage)
@@ -1089,7 +1089,7 @@ namespace GiantCreatureFramework
                 ignoredThings: ignored,
                 doVisualEffects: !GiantVfxSystem.IsRigVfxEnabled(Pawn),
                 doSoundEffects: blastSound != null,
-                screenShakeFactor: 1.15f + CurrentStageIndex * 0.4f);
+                screenShakeFactor: GiantVfxSystem.IsCameraShakeEnabled ? (1.15f + CurrentStageIndex * 0.4f) : 0f);
         }
 
         public override void Notify_Killed(Map prevMap, DamageInfo? dinfo = null)
@@ -1121,7 +1121,7 @@ namespace GiantCreatureFramework
                         explosionSound: meltdownSound,
                         doVisualEffects: !GiantVfxSystem.IsRigVfxEnabled(Pawn),
                         doSoundEffects: meltdownSound != null,
-                    screenShakeFactor: 1.8f);
+                        screenShakeFactor: GiantVfxSystem.IsCameraShakeEnabled ? 1.8f : 0f);
                 }
             }
         }

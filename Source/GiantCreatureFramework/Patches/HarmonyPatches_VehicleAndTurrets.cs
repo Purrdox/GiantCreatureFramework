@@ -52,6 +52,22 @@ namespace GiantCreatureFramework
                 return;
             }
             GiantVehicleBehaviorGuard.SanitizeThinkResultForVehicle(___pawn, ref __result);
+
+            if (__result.Job?.def != null
+                && (__result.Job.def == JobDefOf.GotoWander || __result.Job.def == JobDefOf.Wait_Wander)
+                && ___pawn != null
+                && GiantFastLookup.TryGetRig(___pawn) is CompGiantRig bioRig
+                && GiantCombatMechanicsUtility.ShouldBiologicalGiantRestOnGroundForMedical(
+                    ___pawn,
+                    bioRig,
+                    requireUrgentOrActiveDoctor: true))
+            {
+                Job restJob = GiantCombatMechanicsUtility.TryCreateGroundMedicalLayDownJob(___pawn);
+                if (restJob != null)
+                {
+                    __result = new ThinkResult(restJob, __result.SourceNode, JobTag.RestingForMedicalReasons);
+                }
+            }
         }
 
         #endregion
@@ -889,6 +905,30 @@ namespace GiantCreatureFramework
                 GiantPlayerControlUtility.CanOpenControlMenu(pawn))
             {
                 __result = null;
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(MassUtility), nameof(MassUtility.CanEverCarryAnything))]
+        public static void MassUtility_CanEverCarryAnything_Cockpit_Postfix(Pawn p, ref bool __result)
+        {
+            if (!__result && p != null && GiantFastLookup.TryGetCockpit(p) != null)
+            {
+                __result = true;
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(MassUtility), nameof(MassUtility.Capacity))]
+        public static void MassUtility_Capacity_Cockpit_Postfix(Pawn p, ref float __result)
+        {
+            if (p != null && GiantFastLookup.TryGetCockpit(p) != null)
+            {
+                float cargoCap = GiantCrewProvisionsUtility.GetGiantCargoCapacityKg(p);
+                if (cargoCap > __result)
+                {
+                    __result = cargoCap;
+                }
             }
         }
 

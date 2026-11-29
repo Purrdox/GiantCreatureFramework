@@ -169,6 +169,7 @@ public static class AnimStripPreviewRenderer
         public required (double X, double Z) SagForwardAxisXZ { get; init; }
         public required double SagDet { get; init; }
         public required double OwnSagittalForwardCells { get; init; }
+        public required double CumSagittalForwardCells { get; init; }
 
         public (double X, double Z) UVToWorldXZFlat(double u, double v)
         {
@@ -651,21 +652,48 @@ public static class AnimStripPreviewRenderer
                     bindXZ = (anchorBind.FlatJointWorldXZ.X + lx * c + lz * s, anchorBind.FlatJointWorldXZ.Z - lx * s + lz * c);
                 }
 
-                // Distance-weighted LBS across influence bones
+                // Capsule-distance-weighted LBS (matches runtime GiantSkinnedMeshRenderer)
                 double sumW = 0.0, outX = 0.0, outZ = 0.0;
-                foreach (var bi in infIndices)
+                if (sm.Capsules.Count > 0)
                 {
-                    var bBind = flatBindPoses[bi];
-                    bBind.TryWorldToUV(bindXZ.X, bindXZ.Z, out var bu, out var bv);
-                    var centerBind = bBind.UVToWorldXZFlat(0.5, 0.5);
-                    double dx = bindXZ.X - centerBind.X;
-                    double dz = bindXZ.Z - centerBind.Z;
-                    double d2 = dx * dx + dz * dz + 0.15;
-                    double w = 1.0 / (d2 * d2);
-                    var mapped = livePoses[bi].UVToWorldXZ(bu, bv);
-                    outX += mapped.X * w;
-                    outZ += mapped.Z * w;
-                    sumW += w;
+                    foreach (var cap in sm.Capsules)
+                    {
+                        if (!rig.NodeIndex.TryGetValue(cap.BoneId, out var bi)) continue;
+                        var bBind = flatBindPoses[bi];
+                        bBind.TryWorldToUV(bindXZ.X, bindXZ.Z, out var bu, out var bv);
+                        double abx = cap.B.X - cap.A.X, abz = cap.B.Z - cap.A.Z;
+                        double abLen2 = abx * abx + abz * abz;
+                        double tSeg = abLen2 > 1e-8
+                            ? Math.Clamp(((bindXZ.X - cap.A.X) * abx + (bindXZ.Z - cap.A.Z) * abz) / abLen2, 0.0, 1.0)
+                            : 0.0;
+                        double cx = cap.A.X + tSeg * abx, cz = cap.A.Z + tSeg * abz;
+                        double dx = bindXZ.X - cx, dz = bindXZ.Z - cz;
+                        double dist = Math.Sqrt(dx * dx + dz * dz);
+                        double r = Math.Max(0.05, cap.Radius);
+                        double normD = Math.Max(0.0, dist - 0.15 * r) / r;
+                        double w = cap.Mult / (1.0 + Math.Pow(normD, 3.2) * 12.0);
+                        var mapped = livePoses[bi].UVToWorldXZ(bu, bv);
+                        outX += mapped.X * w;
+                        outZ += mapped.Z * w;
+                        sumW += w;
+                    }
+                }
+                else
+                {
+                    foreach (var bi in infIndices)
+                    {
+                        var bBind = flatBindPoses[bi];
+                        bBind.TryWorldToUV(bindXZ.X, bindXZ.Z, out var bu, out var bv);
+                        var centerBind = bBind.UVToWorldXZFlat(0.5, 0.5);
+                        double dx = bindXZ.X - centerBind.X;
+                        double dz = bindXZ.Z - centerBind.Z;
+                        double d2 = dx * dx + dz * dz + 0.15;
+                        double w = 1.0 / (d2 * d2);
+                        var mapped = livePoses[bi].UVToWorldXZ(bu, bv);
+                        outX += mapped.X * w;
+                        outZ += mapped.Z * w;
+                        sumW += w;
+                    }
                 }
                 verts[gy * (gridN + 1) + gx] = sumW > 1e-8 ? (outX / sumW, outZ / sumW) : bindXZ;
             }
@@ -817,11 +845,11 @@ public static class AnimStripPreviewRenderer
                 }
                 if (rig.UseCoupledSagittal)
                 {
-                    if (Math.Abs(parentPose.OwnSagittalForwardCells) > 1e-5)
+                    if (Math.Abs(parentPose.CumSagittalForwardCells) > 1e-5)
                     {
                         sockWorld = (
-                            sockWorld.X + parentPose.OwnSagittalForwardCells * rootSin,
-                            sockWorld.Z + parentPose.OwnSagittalForwardCells * rootCos);
+                            sockWorld.X + parentPose.CumSagittalForwardCells * rootSin,
+                            sockWorld.Z + parentPose.CumSagittalForwardCells * rootCos);
                     }
                 }
                 else if (Math.Abs(ownSagForward) > 1e-5)
@@ -854,7 +882,7 @@ public static class AnimStripPreviewRenderer
             var sagGrad = (X: 0.0, Z: 0.0);
             var sagFwdAxis = (X: rootSin, Z: rootCos);
             double sagDetVal = 1.0;
-            if (rig.UseCoupledSagittal && !def.IsSuppressedBySkinnedMesh && Math.Abs(ownSagForward) > 1e-5)
+            if (rig.UseCoupledSagittal && Math.Abs(ownSagForward) > 1e-5)
             {
                 int childIdx = def.FirstArticulatedChildIndex;
                 var targetUv = childIdx >= 0 && childIdx < count
@@ -944,7 +972,8 @@ public static class AnimStripPreviewRenderer
                 SagGradXZ = sagGrad,
                 SagForwardAxisXZ = sagFwdAxis,
                 SagDet = sagDetVal,
-                OwnSagittalForwardCells = ownSagForward
+                OwnSagittalForwardCells = ownSagForward,
+                CumSagittalForwardCells = (pIdx >= 0 ? outPoses[pIdx].CumSagittalForwardCells : 0.0) + ownSagForward
             };
         }
 

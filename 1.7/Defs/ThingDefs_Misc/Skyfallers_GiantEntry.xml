@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <ThingDef ParentName="SkyfallerBase">
+    <defName>GCF_Skyfaller_GiantEntryIncoming</defName>
+    <label>descending behemoth</label>
+    <thingClass>GiantCreatureFramework.Skyfaller_GiantEntryIncoming</thingClass>
+    <useHitPoints>false</useHitPoints>
+    <drawOffscreen>true</drawOffscreen>
+    <skyfaller>
+      <hitRoof>false</hitRoof>
+      <ticksToImpactRange>120~150</ticksToImpactRange>
+      <shadow>Things/Skyfaller/SkyfallerShadowDropPod</shadow>
+      <shadowSize>(4.8, 4.8)</shadowSize>
+    </skyfaller>
+  </ThingDef>
+</Defs>

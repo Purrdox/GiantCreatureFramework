@@ -881,13 +881,15 @@ namespace GiantCreatureFramework
         public bool enableMultiCellExplosionRouting = true;
         public bool enableCorpseFootprint = true;
 
-        // Configurable pain sensitivity, pain-shock structural gates, and core-only lethality
+        // Configurable pain sensitivity, pain-shock structural gates, core-only lethality, and occupied-cell recovery scaling
         public bool painImmune = false;
         public float painScaleFactor = 1.0f;
         public float painShockThresholdOverride = -1f;
         public int minSeveredBonesForPainShock = 1;
         public float unseveredPainShockMaxHealthPct = 0.25f;
         public bool onlyDieWhenCoreDestroyed = false;
+        public float naturalHealingFactorMultiplier = 1.0f;
+        public float immunityGainFactorMultiplier = 1.0f;
 
         // Multi-cell melee cleave and knockback configuration
         public bool enableMeleeCleave = true;
@@ -1785,6 +1787,14 @@ namespace GiantCreatureFramework
             if (unseveredPainShockMaxHealthPct < 0f || unseveredPainShockMaxHealthPct > 1.0f)
             {
                 yield return $"GiantRigDef '{defName}' unseveredPainShockMaxHealthPct ({unseveredPainShockMaxHealthPct:F2}) must be in [0, 1].";
+            }
+            if (naturalHealingFactorMultiplier < 0f)
+            {
+                yield return $"GiantRigDef '{defName}' has negative naturalHealingFactorMultiplier ({naturalHealingFactorMultiplier:F2}).";
+            }
+            if (immunityGainFactorMultiplier < 0f)
+            {
+                yield return $"GiantRigDef '{defName}' has negative immunityGainFactorMultiplier ({immunityGainFactorMultiplier:F2}).";
             }
             if (pawnExclusionCoverageThreshold < 0.02f || pawnExclusionCoverageThreshold > 1.0f)
             {

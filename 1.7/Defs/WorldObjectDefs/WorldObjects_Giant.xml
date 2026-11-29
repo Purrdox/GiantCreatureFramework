@@ -8,5 +8,8 @@
     <expandingIcon>false</expandingIcon>
     <selectable>true</selectable>
     <canHaveFaction>true</canHaveFaction>
+    <inspectorTabs>
+      <li>GiantCreatureFramework.WITab_GiantProvisions</li>
+    </inspectorTabs>
   </WorldObjectDef>
 </Defs>

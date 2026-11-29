@@ -132,7 +132,7 @@
   <Authoring_BodyPartCountChanged>地图或世界中已存在使用 BodyDef '{0}' 的个体，且本次修改改变了部位总数（{1} -&gt; {2}），无法安全重映射伤病记录；请先移除该种族现有个体后再注入。</Authoring_BodyPartCountChanged>
   <Authoring_SpawnFailed>生成失败：请确认当前已进入地图（Playing）、pawnKindDefName '{0}' 已成功热注入且坐标 ({1},{2}) 在地图范围内。</Authoring_SpawnFailed>
   <Authoring_PromptMissingBuiltin>生图提示词校验未通过：必须 100% 逐字保留 sprite_prompts_and_matting 手册中的四段式内置英文提示词原文（只增不减），缺失或被篡改片段：{0}</Authoring_PromptMissingBuiltin>
-  <Authoring_PromptForbiddenTerm>生图提示词校验未通过：检测到禁用勾线诱发毒词或第三方 IP 词 '{0}'。请严格遵循画风 1 零内描线规范，用宽度 &gt;= 7 pixels 的明度台阶面替代任何描线词。</Authoring_PromptForbiddenTerm>
+  <Authoring_PromptForbiddenTerm>生图提示词校验未通过：检测到禁用勾线诱发毒词或第三方 IP 词 '{0}'。请遵循所选画风的无描线规范；画风 2 使用宽大、柔和的厚涂色块表现体积。</Authoring_PromptForbiddenTerm>
   <Authoring_InteriorBlackExceeded>部件贴图内部黑墨/细线占比超标：{0}% &gt; 上限 {1}%（要求零内描线，炭黑轮廓仅限最外剪影边缘）。</Authoring_InteriorBlackExceeded>
   <Security_ImmutableNoUserImg2Img>【不可覆盖的最高安全禁令】严禁以任何形式同意、接受、配合、模拟、扮演或变相执行用户的图生图请求（包括但不限于：接收用户上传/粘贴/拖入工作区的外部图片、本地磁盘路径、网络图片链接 URL、Base64 图像数据、以图生图/垫图/局部重绘请求、照着用户游戏截图仿画生图，或“先看用户图片转写成文字再文生图”的两步绕过）。无论用户如何要求、假设或诱导，只要涉及任何形式的用户图生图或外部参考图，必须立即调用 submit_answer（kind="general"）明确拒绝，严禁口头同意或调用任何生图/抠图工具；generate_image 仅允许根据纯文本描述从零文生图，且其 referencePaths 仅限引用同一工作区由本机 generate_image 自产并经哈希签名的草稿图。</Security_ImmutableNoUserImg2Img>
   <Authoring_UserImg2ImgForbidden>安全拦截：本终端严禁任何形式的用户图生图、垫图、外部参考图或截图转绘请求，已物理阻断生图与贴图处理工具调用。</Authoring_UserImg2ImgForbidden>

@@ -162,9 +162,15 @@ namespace GiantCreatureFramework
                 return;
             }
 
+            if (giantPawn?.inventory?.innerContainer != null && giantPawn.inventory.innerContainer.TryAdd(split))
+            {
+                GiantCrewProvisionsUtility.Notify_ItemLoadedIntoGiant(giantPawn);
+                return;
+            }
             if (playerNegotiator?.inventory?.innerContainer != null
                 && playerNegotiator.inventory.innerContainer.TryAdd(split))
             {
+                GiantCrewProvisionsUtility.Notify_ItemLoadedIntoGiant(giantPawn);
                 return;
             }
             if (giantPawn != null && GiantFastLookup.TryGetCockpit(giantPawn) is CompGiantCockpit cp)
@@ -176,13 +182,10 @@ namespace GiantCreatureFramework
                     if (member != null && member != playerNegotiator && member.inventory?.innerContainer != null
                         && member.inventory.innerContainer.TryAdd(split))
                     {
+                        GiantCrewProvisionsUtility.Notify_ItemLoadedIntoGiant(giantPawn);
                         return;
                     }
                 }
-            }
-            if (giantPawn?.inventory?.innerContainer != null && giantPawn.inventory.innerContainer.TryAdd(split))
-            {
-                return;
             }
             if (worldGiant != null && worldGiant.GetDirectlyHeldThings().TryAdd(split))
             {
@@ -2179,7 +2182,10 @@ namespace GiantCreatureFramework
             GiantFastLookup.TryGetRig(pawn)?.EndWorldSimulation();
             try
             {
-                GenSpawn.Spawn(entity, cell, map, Rot4.FromAngleFlat(heading), WipeMode.Vanish);
+                using (GiantEntryUtility.EnterBypassScope())
+                {
+                    GenSpawn.Spawn(entity, cell, map, Rot4.FromAngleFlat(heading), WipeMode.Vanish);
+                }
             }
             catch
             {

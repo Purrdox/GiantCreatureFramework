@@ -653,6 +653,35 @@ namespace GiantCreatureFramework
             }
         }
 
+        public void ForceLandedOnGroundFromEntry(CompGiantRig rigComp, int postLandLockoutTicks)
+        {
+            if (rigComp != null)
+            {
+                cachedRigComp = rigComp;
+            }
+            bool prevAir = IsCurrentlyAirborne;
+            flightState = GiantFlightState.Grounded;
+            altitude01 = 0f;
+            desiredAirborne = false;
+            stateElapsedTicks = 0;
+            airborneSustainedTicks = 0;
+            combatAirborneTicks = 0;
+            wasForcedCrashLanding = false;
+            pendingLandingCell = IntVec3.Invalid;
+            landingGlideTicks = 0;
+            postLandTakeoffLockoutTicks = Mathf.Max(
+                postLandTakeoffLockoutTicks,
+                Mathf.Max(postLandLockoutTicks, Def.postLandTakeoffCooldownTicks));
+            if (prevAir && rigComp != null)
+            {
+                OnAirborneDomainChanged(rigComp);
+            }
+            else
+            {
+                rigComp?.RebuildFootprintNow(notifyMap: true);
+            }
+        }
+
         public void ExposeData()
         {
             Scribe_Values.Look(ref flightState, "gcf_flightState",
@@ -930,6 +959,54 @@ namespace GiantCreatureFramework
                 rigComp?.PlayOneShotFlightTransition(Def.landingAnim);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Allows an active aerial dive-attack sequence to smoothly interpolate visual altitude (1 -> 0)
+        /// and drop-shadow convergence without entering passive hover-landing.
+        /// </summary>
+        public void SetDiveDescentAltitude01(float alt01)
+        {
+            altitude01 = Mathf.Clamp01(alt01);
+        }
+
+        /// <summary>
+        /// Immediately finalizes an aerial dive-attack touchdown at the pawn's resolved ground cell,
+        /// transitioning directly to Grounded without an extra gentle-landing animation pause.
+        /// </summary>
+        public void CompleteDiveTouchdownImmediate(CompGiantRig rigComp)
+        {
+            if (rigComp != null)
+            {
+                cachedRigComp = rigComp;
+            }
+            bool prevAirborne = IsCurrentlyAirborne;
+            desiredAirborne = false;
+            flightState = GiantFlightState.Grounded;
+            altitude01 = 0f;
+            currentBankAngleDeg = 0f;
+            stateElapsedTicks = 0;
+            pendingLandingCell = IntVec3.Invalid;
+            wasForcedCrashLanding = false;
+            airborneSustainedTicks = 0;
+            combatAirborneTicks = 0;
+            landingGlideTicks = 0;
+            autoLandCheckCooldown = 0;
+            postLandTakeoffLockoutTicks = Mathf.Max(postLandTakeoffLockoutTicks, Def.postLandTakeoffCooldownTicks);
+            autoTakeoffCheckCooldown = Mathf.Max(autoTakeoffCheckCooldown, Def.postLandTakeoffCooldownTicks);
+
+            Pawn pawn = rigComp?.Pawn;
+            if (pawn != null && pawn.Spawned && pawn.Map != null)
+            {
+                GiantVfxSystem.SpawnFlightLandingVfx(pawn, pawn.DrawPos, 1.45f, 0.20f);
+                pawn.pather?.StopDead();
+            }
+
+            if (prevAirborne)
+            {
+                OnAirborneDomainChanged(rigComp);
+            }
+            RebuildActivePathOnFlightChange(rigComp);
         }
 
         public void TriggerForcedCrashLanding(CompGiantRig rigComp)

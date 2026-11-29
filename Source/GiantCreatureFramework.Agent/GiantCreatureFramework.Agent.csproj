@@ -43,7 +43,8 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony">
-      <HintPath>$(RimWorldPath)\Mods\Harmony\1.7\Assemblies\0Harmony.dll</HintPath>
+      <HintPath Condition="Exists('$(RimWorldPath)\Mods\Harmony\1.7\Assemblies\0Harmony.dll')">$(RimWorldPath)\Mods\Harmony\1.7\Assemblies\0Harmony.dll</HintPath>
+      <HintPath Condition="!Exists('$(RimWorldPath)\Mods\Harmony\1.7\Assemblies\0Harmony.dll')">$(RimWorldPath)\..\..\workshop\content\294100\2009463077\1.7\Assemblies\0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <ProjectReference Include="..\GiantCreatureFramework\GiantCreatureFramework.csproj">

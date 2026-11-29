@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>マップ上の巨大ユニットのアルファマップ ヒットセル輪郭 (緑) を描画する。</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>骨格を表示</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>マップ上にボーン関節ピボット・親子リンク・連続曲線・エミッタ方向ベクトルを描画する。</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_EnableCameraShake>巨獣カメラ揺れを有効化</GCF_Setting_EnableCameraShake>
+  <GCF_Setting_EnableCameraShake_Desc>有効時、巨大ユニットの足音・着陸・スキル衝撃・部位切断・死亡倒壊時にカメラ揺れが発生する (既定でオフ)。</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>デバッグパネルを有効化</GCF_Setting_EnableDebugPanel>
   <GCF_Setting_EnableDebugPanel_Desc>プレイ中にデバッグパネルのフローティング入口ボタンを表示し、オフにすると入口と開いているパネルを即座に閉じる。</GCF_Setting_EnableDebugPanel_Desc>
   <GCF_Setting_OpenDebugPanel>デバッグパネルを開く</GCF_Setting_OpenDebugPanel>
@@ -168,4 +170,18 @@
   <GCF_AquaticWorldFail_InvalidDestination>完全水棲ユニットおよび艦船は内陸の陸地へ移動できません（海洋・湖沼・沿岸・河川タイルを選択してください）。</GCF_AquaticWorldFail_InvalidDestination>
   <GCF_AquaticWorldFail_NoWaterRoute>目的地まで接続された水域または沿岸ルートがありません。</GCF_AquaticWorldFail_NoWaterRoute>
   <GCF_AquaticFail_NoWaterOnMap>このマップには完全水棲ユニット・艦船が展開できる水域がありません。</GCF_AquaticFail_NoWaterOnMap>
+  <GCF_Stat_GiantBodyScaleFactor>巨躯体格（{0} マス）</GCF_Stat_GiantBodyScaleFactor>
+  <GCF_Tab_Provisions>補給</GCF_Tab_Provisions>
+  <GCF_Provisions_LoadBtn>積込...</GCF_Provisions_LoadBtn>
+  <GCF_Provisions_DropAllBtn>全て降ろす</GCF_Provisions_DropAllBtn>
+  <GCF_Provisions_SectionCrewPolicies>乗員方針</GCF_Provisions_SectionCrewPolicies>
+  <GCF_Provisions_SectionCargo>在庫</GCF_Provisions_SectionCargo>
+  <GCF_Provisions_ConsumeBtn>摂取</GCF_Provisions_ConsumeBtn>
+  <GCF_Provisions_CannotConsume>摂取不可</GCF_Provisions_CannotConsume>
+  <GCF_Provisions_CannotConsumeTeetotaler>禁欲主義者</GCF_Provisions_CannotConsumeTeetotaler>
+  <GCF_Provisions_ConfirmAbandon>{0} を放棄しますか？</GCF_Provisions_ConfirmAbandon>
+  <GCF_Provisions_TooHeavy>重量超過です。</GCF_Provisions_TooHeavy>
+  <GCF_FloatMenu_LoadIntoGiantCount>{0} を {1} に積込む ({2})</GCF_FloatMenu_LoadIntoGiantCount>
+  <GCF_FloatMenu_LoadIntoGiantSlider>{0} を {1} に積込む...</GCF_FloatMenu_LoadIntoGiantSlider>
+  <GCF_FloatMenu_LoadIntoGiantDisabled>{0} を {1} に積込めない: {2}</GCF_FloatMenu_LoadIntoGiantDisabled>
 </LanguageData>

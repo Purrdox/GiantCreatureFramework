@@ -119,6 +119,7 @@ namespace GiantCreatureFramework
         public float commanderFireControlBonus = 0.08f;
 
         public int enterTicks = 55;
+        public float cargoMassCapacityKg = -1f;
         public List<GiantCockpitSeatDef> seats = new List<GiantCockpitSeatDef>();
 
         public CompProperties_GiantCockpit()
@@ -317,6 +318,7 @@ namespace GiantCreatureFramework
         internal int cachedRequiredBandwidth = -1;
         internal int lastOverseerCheckTick = -999;
         internal bool cachedOverseerValid = true;
+        private int lastProvisionCheckTick = -9999;
 
         public CompGiantCockpit()
         {
@@ -563,6 +565,7 @@ namespace GiantCreatureFramework
         public override void PostSpawnSetup(bool respawningAfterLoad)
         {
             base.PostSpawnSetup(respawningAfterLoad);
+            GiantCreatureFrameworkBootstrap.EnsureCockpitTabsForDef(parent?.def);
             EnsureSeatArrays();
             ResolveSeatBodyPartLinks();
             ReconcileContainerAndSeats();
@@ -608,10 +611,32 @@ namespace GiantCreatureFramework
         public override void CompTick()
         {
             base.CompTick();
-            if (parent != null && parent.Spawned && innerContainer != null && innerContainer.Count > 0)
+            if (innerContainer == null || innerContainer.Count == 0)
+            {
+                return;
+            }
+            if (parent != null && parent.Spawned)
             {
                 innerContainer.DoTick();
             }
+            if (parent != null && parent.IsHashIntervalTick(GiantCrewProvisionsUtility.ProvisionCheckIntervalTicks))
+            {
+                TickBoardedCrewProvisionsIfDue();
+            }
+        }
+
+        private void TickBoardedCrewProvisionsIfDue()
+        {
+            int nowTick = Find.TickManager?.TicksGame ?? -1;
+            if (nowTick >= 0)
+            {
+                if (nowTick - lastProvisionCheckTick < GiantCrewProvisionsUtility.ProvisionCheckIntervalTicks)
+                {
+                    return;
+                }
+                lastProvisionCheckTick = nowTick;
+            }
+            GiantCrewProvisionsUtility.TickBoardedCrewProvisions(this, GiantCrewProvisionsUtility.ProvisionCheckIntervalTicks);
         }
 
         public override void PostExposeData()
@@ -1797,8 +1822,7 @@ namespace GiantCreatureFramework
         }
 
         /// <summary>
-        /// Sustains boarded crew Food, Rest, and Comfort during multi-day WorldObject_Giant or Caravan travel
-        /// (preventing mid-ocean pilot malnutrition unconsciousness and world-map soft-locks).
+        /// Sustains boarded crew Rest and Comfort and evaluates shared provision consumption during WorldObject_Giant or Caravan travel.
         /// </summary>
         public void StabilizeBoardedCrewInWorldTransit()
         {
@@ -1808,6 +1832,7 @@ namespace GiantCreatureFramework
             }
 
             EnsureSeatArrays();
+            TickBoardedCrewProvisionsIfDue();
             for (int i = 0; i < innerContainer.Count; i++)
             {
                 if (!(innerContainer[i] is Pawn occ) || occ.Dead)
@@ -1816,10 +1841,6 @@ namespace GiantCreatureFramework
                 }
                 if (occ.needs != null)
                 {
-                    if (occ.needs.food != null && occ.needs.food.CurLevelPercentage < 0.75f)
-                    {
-                        occ.needs.food.CurLevelPercentage = 0.75f;
-                    }
                     if (occ.needs.rest != null && occ.needs.rest.CurLevelPercentage < 0.75f)
                     {
                         occ.needs.rest.CurLevelPercentage = 0.75f;
@@ -1830,11 +1851,6 @@ namespace GiantCreatureFramework
                         float comfort = (uint)seatIdx < (uint)SeatCount ? Mathf.Clamp01(Props.seats[seatIdx].comfortLevel) : 0.65f;
                         occ.needs.comfort.ComfortUsed(comfort);
                     }
-                }
-                Hediff malnutrition = occ.health?.hediffSet?.GetFirstHediffOfDef(HediffDefOf.Malnutrition);
-                if (malnutrition != null)
-                {
-                    occ.health.RemoveHediff(malnutrition);
                 }
             }
         }

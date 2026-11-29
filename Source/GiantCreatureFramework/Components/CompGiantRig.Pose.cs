@@ -165,7 +165,9 @@ namespace GiantCreatureFramework
             }
 
             float sampleTick = 0f;
-            float pawnBodySize = Pawn?.BodySize ?? -1f;
+            float pawnBodySize = Pawn != null
+                ? (Pawn.ageTracker != null ? Pawn.BodySize : (Pawn.RaceProps?.baseBodySize ?? -1f))
+                : -1f;
             if (currentClip != null)
             {
                 sampleTick = currentClip switch
@@ -289,6 +291,18 @@ namespace GiantCreatureFramework
                     p.angle = Mathf.DeltaAngle(0f, p.angle + proceduralBoneAngleOffsets[i]);
                 }
                 finalLocalPoses[i] = p;
+            }
+
+            if (Pawn != null && !Pawn.Spawned && count > 0 &&
+                (Mathf.Abs(offMapEntryBankDeg) > .001f || Mathf.Abs(offMapEntryPitchDeg) > .001f))
+            {
+                finalLocalPoses[0].coronalFlap += offMapEntryBankDeg;
+                finalLocalPoses[0].sagittalPitch += offMapEntryPitchDeg;
+                for (int i = 1; i < count; i++)
+                {
+                    if (nodes[i].nodeId == "wing_shoulder_left") finalLocalPoses[i].coronalFlap -= offMapEntryBankDeg * .6f;
+                    if (nodes[i].nodeId == "wing_shoulder_right") finalLocalPoses[i].coronalFlap += offMapEntryBankDeg * .6f;
+                }
             }
 
             if (vehicleLocomotion != null && count > 0 && animState != GiantAnimState.Death && !ManualOverrideActive)

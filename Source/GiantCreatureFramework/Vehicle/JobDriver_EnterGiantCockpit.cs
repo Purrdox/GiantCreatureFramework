@@ -10,6 +10,7 @@ namespace GiantCreatureFramework
     public static class GCF_CockpitJobDefOf
     {
         public static JobDef GCF_EnterGiantCockpit;
+        public static JobDef GCF_LoadGiantInventory;
 
         static GCF_CockpitJobDefOf()
         {
@@ -190,6 +191,10 @@ namespace GiantCreatureFramework
                 return false;
             }
             if (!rig.Footprint.pawnExclusionCellSet.Contains(cell))
+            {
+                return true;
+            }
+            if (GiantCombatMechanicsUtility.IsActivelyTendingGiant(smallActor, giantOrCorpse))
             {
                 return true;
             }

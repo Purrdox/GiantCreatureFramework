@@ -234,8 +234,9 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         var outputPath = GetString(args, "outputPath");
         var size = GetOptionalString(args, "size") ?? "1024x1024";
 
-        // 1. Strict 4-section built-in Style 1 prompt validation & poison-word interception
+        // 1. Strict four-section Style 1/2 validation; infer style from the complete fixed paragraph.
         BuiltInPromptGuard.ValidateOrThrow(prompt);
+        var artStyle = BuiltInPromptGuard.GetArtStyle(prompt);
 
         // 2. Sandbox output & strictly provenance-verified self-generated reference images only
         var creatureDir = ws.GetCreatureDir(creatureName, createIfMissing: true);
@@ -284,6 +285,7 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         return JsonSerializer.Serialize(new
         {
             generated = true,
+            artStyle,
             creatureName = creatureName.Trim(),
             outputPath = relOut,
             width = payload.Width,
@@ -309,6 +311,7 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         var outputDir = GetString(args, "outputDir");
         var columns = GetInt(args, "columns", 0);
         var fillAllHoles = GetBool(args, "fillAllHoles", false);
+        var artStyle = GetArtStyleArgument(args);
         var previewRelArg = GetOptionalString(args, "previewPath");
 
         var creatureDir = ws.GetCreatureDir(creatureName, createIfMissing: false);
@@ -335,7 +338,8 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         var extracted = SpriteSheetExtractor.ExtractSheet(
             sheet,
             columns: columns > 0 ? columns : null,
-            fillAllHoles: fillAllHoles);
+            fillAllHoles: fillAllHoles,
+            preservePaintedEdges: artStyle == 2);
 
         var partInfos = new List<object>(extracted.Count);
         var partImages = new List<RgbaImage>(Math.Max(1, extracted.Count));
@@ -382,6 +386,7 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         return JsonSerializer.Serialize(new
         {
             extracted = true,
+            artStyle,
             creatureName = creatureName.Trim(),
             inputPath = ws.ToRelativeWorkspacePath(creatureName, inFull),
             partCount = extracted.Count,
@@ -390,6 +395,12 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
             _attachedImageDataUrl = BuildInspectionDataUrl(previewImg, maxDim: 860, preEncodedBytes: previewBytes),
             _attachedImageLabel = $"{creatureName.Trim()}/{relPreview}"
         }, Evidence.UnescapedJsonOptions);
+    }
+
+    private static int GetArtStyleArgument(JsonElement args)
+    {
+        var style = GetInt(args, "artStyle", 1);
+        return style is 1 or 2 ? style : throw new ArgumentException("artStyle must be 1 or 2.");
     }
 
     private string ExecuteWarpBone(JsonElement args, CancellationToken cancellationToken)
@@ -405,6 +416,7 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
         var angleDeg = GetInt(args, "angleDeg", 0);
         var drawSizeStr = GetString(args, "drawSize");
         var outlineHex = GetOptionalString(args, "outlineHex") ?? "#14161A";
+        var artStyle = GetArtStyleArgument(args);
         var maxBlackStr = GetOptionalString(args, "maxInteriorBlackPct") ?? "1.0";
 
         var creatureDir = ws.GetCreatureDir(creatureName, createIfMissing: false);
@@ -456,6 +468,7 @@ public sealed class AuthoringToolProvider : IAgentToolProvider
             canvasSize: 512,
             sockets: namedSockets,
             drawSize: drawSizeMax,
+            outlinePx: artStyle == 2 ? 0.0 : null,
             outlineHex: outlineHex,
             emitMirror: mirrorFull != null);
 

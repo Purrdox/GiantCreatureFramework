@@ -2894,7 +2894,7 @@ namespace GiantCreatureFramework
                 }
             }
 
-            if (atk.requireLineOfSight && atk.kind == GiantPartAttackKind.Ranged)
+            if (atk.requireLineOfSight)
             {
                 IntVec3 srcCell = new Vector3(originXZ.x, 0f, originXZ.y).ToIntVec3();
                 if (!srcCell.InBounds(map))
@@ -2906,11 +2906,35 @@ namespace GiantCreatureFramework
                 {
                     dstCell = target.Position;
                 }
-                if (srcCell != dstCell &&
-                    !GenSight.LineOfSight(srcCell, dstCell, map, skipFirstCell: true) &&
-                    !GenSight.LineOfSight(caster.Position, dstCell, map, skipFirstCell: true))
+
+                if (atk.kind == GiantPartAttackKind.Melee)
                 {
-                    return false;
+                    // Prevent long necks/limbs from biting or slashing across solid walls
+                    bool bodySeesTarget = GenSight.LineOfSightToThing(caster.Position, target, map, skipFirstCell: true)
+                        || (caster.Position != dstCell && GenSight.LineOfSight(caster.Position, dstCell, map, skipFirstCell: true))
+                        || caster.Position == dstCell;
+                    if (!bodySeesTarget)
+                    {
+                        bool bodyReachesPartOrigin = caster.Position == srcCell
+                            || GenSight.LineOfSight(caster.Position, srcCell, map, skipFirstCell: true);
+                        bool partOriginSeesTarget = srcCell == dstCell
+                            || GenSight.LineOfSightToThing(srcCell, target, map, skipFirstCell: true)
+                            || GenSight.LineOfSight(srcCell, dstCell, map, skipFirstCell: true);
+                        if (!bodyReachesPartOrigin || !partOriginSeesTarget)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                else
+                {
+                    if (srcCell != dstCell &&
+                        !GenSight.LineOfSight(srcCell, dstCell, map, skipFirstCell: true) &&
+                        !GenSight.LineOfSight(caster.Position, dstCell, map, skipFirstCell: true) &&
+                        !GenSight.LineOfSightToThing(caster.Position, target, map, skipFirstCell: true))
+                    {
+                        return false;
+                    }
                 }
             }
 
@@ -3587,7 +3611,8 @@ namespace GiantCreatureFramework
                 {
                     continue;
                 }
-                if (selfPos.DistanceToSquared(t.Position) <= maxScanSq)
+                if (selfPos.DistanceToSquared(t.Position) <= maxScanSq
+                    && GiantPartCombatUtility.HasClearLineOfSightToTarget(giant, rigComp, t))
                 {
                     cachedHostileCandidates.Add(t);
                 }
@@ -5798,6 +5823,126 @@ namespace GiantCreatureFramework
             searcherScanScratch.Clear();
         }
 
+        /// <summary>
+        /// Exact RimWorld-matching headless Bresenham line-of-sight evaluator (skips start cell and stops upon reaching endRect)
+        /// so cross-wall target-locking prevention can be deterministically verified in unit tests without a live Unity Map.
+        /// </summary>
+        public static bool HasClearLineOfSightHeadless(
+            IntVec3 start,
+            IntVec3 end,
+            IntVec3 mapSize,
+            Func<IntVec3, bool> canBeSeenOver,
+            CellRect? endRectOverride = null)
+        {
+            if (canBeSeenOver == null)
+            {
+                return false;
+            }
+            if ((uint)start.x >= (uint)mapSize.x || (uint)start.z >= (uint)mapSize.z ||
+                (uint)end.x >= (uint)mapSize.x || (uint)end.z >= (uint)mapSize.z)
+            {
+                return false;
+            }
+            if (start == end)
+            {
+                return true;
+            }
+
+            CellRect endRect = endRectOverride ?? CellRect.SingleCell(end);
+            bool sideOnEqual = (start.x != end.x) ? (start.x < end.x) : (start.z < end.z);
+            int dx = Mathf.Abs(end.x - start.x);
+            int dz = Mathf.Abs(end.z - start.z);
+            int x = start.x;
+            int z = start.z;
+            int steps = 1 + dx + dz;
+            int xInc = (end.x > start.x) ? 1 : -1;
+            int zInc = (end.z > start.z) ? 1 : -1;
+            int error = dx - dz;
+            dx *= 2;
+            dz *= 2;
+
+            while (steps > 1)
+            {
+                IntVec3 c = new IntVec3(x, 0, z);
+                if (endRect.Contains(c))
+                {
+                    return true;
+                }
+                if (c != start && !canBeSeenOver(c))
+                {
+                    return false;
+                }
+                if (error > 0 || (error == 0 && sideOnEqual))
+                {
+                    x += xInc;
+                    error -= dz;
+                }
+                else
+                {
+                    z += zInc;
+                    error += dx;
+                }
+                steps--;
+            }
+
+            return true;
+        }
+
+        public static bool ShouldBlockCrossWallLock(Pawn giant, CompGiantRig searcherRig = null)
+        {
+            return GiantCreatureDef.ShouldBlockCrossWallTargetLock(giant, searcherRig);
+        }
+
+        /// <summary>
+        /// Returns true only when the giant has an unobstructed line of sight to <paramref name="target"/>
+        /// not blocked by walls, natural rock, or closed doors. Prevents cross-wall target acquisition and tracking.
+        /// </summary>
+        public static bool HasClearLineOfSightToTarget(Pawn giant, CompGiantRig searcherRig, Thing target)
+        {
+            if (giant == null || target == null || !giant.Spawned || !target.Spawned)
+            {
+                return false;
+            }
+            Map map = giant.Map;
+            if (map == null || target.Map != map)
+            {
+                return false;
+            }
+            if (!ShouldBlockCrossWallLock(giant, searcherRig))
+            {
+                return true;
+            }
+            if (giant.Position == target.Position)
+            {
+                return true;
+            }
+
+            // Reject roofed indoor targets when the giant itself is outdoors without direct ground-level LOS
+            if (GenSight.LineOfSightToThing(giant.Position, target, map, skipFirstCell: true))
+            {
+                return true;
+            }
+
+            if (GiantFastLookup.TryGetRigFromThing(target) is CompGiantRig targetRig)
+            {
+                List<HitCellEntry> hitCells = targetRig.Footprint?.hitCells;
+                if (hitCells != null && hitCells.Count > 0)
+                {
+                    int stride = Mathf.Max(1, hitCells.Count / 16);
+                    for (int i = 0; i < hitCells.Count; i += stride)
+                    {
+                        IntVec3 hc = hitCells[i].cell;
+                        if (hc.InBounds(map) && GenSight.LineOfSight(giant.Position, hc, map, skipFirstCell: true))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
         public static IAttackTarget FindBestAttackTargetForSearcher(
             Pawn giant,
             TargetScanFlags flags,
@@ -5849,6 +5994,10 @@ namespace GiantCreatureFramework
                         continue;
                     }
                     if (!GiantFlightUtility.CanGiantEngageTargetInCurrentDomain(giant, searcherRig, t))
+                    {
+                        continue;
+                    }
+                    if (!HasClearLineOfSightToTarget(giant, searcherRig, t))
                     {
                         continue;
                     }
@@ -6225,6 +6374,7 @@ namespace GiantCreatureFramework
                     || (cur is Pawn cp && (cp.Dead || cp.Downed))
                     || !GiantPartCombatRuntime.IsValidHostileThing(pawn, cur)
                     || !GiantFlightUtility.CanGiantEngageTargetInCurrentDomain(pawn, rig, cur)
+                    || !HasClearLineOfSightToTarget(pawn, rig, cur)
                     || pawn.Position.DistanceToSquared(cur.Position) > maxKeepRadius * maxKeepRadius
                     || (defendLocus.IsValid && defendRadius < 9000f && defendLocus.DistanceToSquared(cur.Position) > (defendRadius + 28f) * (defendRadius + 28f));
                 if (bad)
@@ -6252,6 +6402,7 @@ namespace GiantCreatureFramework
                     && !(provoked is Pawn pp && (pp.Dead || pp.Downed))
                     && GiantPartCombatRuntime.IsValidHostileThing(pawn, provoked)
                     && GiantFlightUtility.CanGiantEngageTargetInCurrentDomain(pawn, rig, provoked)
+                    && HasClearLineOfSightToTarget(pawn, rig, provoked)
                     && pawn.Position.DistanceToSquared(provoked.Position) <= maxKeepRadius * maxKeepRadius)
                 {
                     cur = provoked;

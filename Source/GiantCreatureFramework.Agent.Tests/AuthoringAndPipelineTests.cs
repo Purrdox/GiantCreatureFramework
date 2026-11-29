@@ -81,6 +81,46 @@ public sealed class AuthoringAndPipelineTests
     }
 
     [TestMethod]
+    public void BuiltInPromptGuard_AnimalStyleAcceptsItsNegativeTermsButRejectsEditedOrMixedStyles()
+    {
+        var animal = ValidFourSectionPrompt.Replace(BuiltInPromptGuard.StyleModule1Verbatim, BuiltInPromptGuard.StyleModule2Verbatim);
+        Action valid = () => BuiltInPromptGuard.ValidateOrThrow(animal);
+        valid.Should().NotThrow();
+        BuiltInPromptGuard.GetArtStyle(animal).Should().Be(2);
+        foreach (var invalid in new[]
+        {
+            animal.Replace("soft opaque digital gouache", "glossy digital paint"),
+            animal.Replace("No text.", BuiltInPromptGuard.StyleModule1Verbatim + " No text."),
+            animal.Replace("broad circular rear socket pad.", "broad circular rear socket pad with black lines.")
+        })
+        {
+            Action check = () => BuiltInPromptGuard.ValidateOrThrow(invalid);
+            check.Should().Throw<InvalidOperationException>();
+        }
+    }
+
+    [TestMethod]
+    public void AnimalExtractionAndWarpPreservePaintedFringeWithoutInk()
+    {
+        var sheet = new RgbaImage(64, 64);
+        for (var y = 0; y < 64; y++)
+        for (var x = 0; x < 64; x++)
+            sheet.SetPixel(x, y, 0, 255, 0, 255);
+        for (var y = 12; y < 52; y++)
+        for (var x = 12; x < 52; x++)
+            sheet.SetPixel(x, y, 150, 162, 145, 255);
+        var animal = SpriteSheetExtractor.ExtractSheet(sheet, columns: 1, preservePaintedEdges: true).Single().Image;
+        var industrial = SpriteSheetExtractor.ExtractSheet(sheet, columns: 1).Single().Image;
+        animal.GetR(0, 10).Should().Be(150);
+        animal.GetG(0, 10).Should().BeLessThanOrEqualTo(158);
+        industrial.GetR(0, 10).Should().BeLessThan(animal.GetR(0, 10));
+        var warped = BoneWarper.WarpBone(animal, (20, 20), (256, 256), outlinePx: 0, emitMirror: true);
+        warped.OutlineTargetPx.Should().Be(0);
+        warped.Image.GetR(236, 246).Should().Be(150);
+        warped.MirrorImage.Should().NotBeNull();
+    }
+
+    [TestMethod]
     public void CreatureWorkspace_EnforcesSandboxContainmentXmlSyntaxAndAntiExampleGuard()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "gcf-ws-test-" + Guid.NewGuid().ToString("N"));
@@ -608,7 +648,7 @@ public sealed class AuthoringAndPipelineTests
     }
 
     [TestMethod]
-    public void InternalRuntimeManuals_ContainOnlyCapabilitiesUsageAndStyle1WithoutOutcomeGuidance()
+    public void InternalRuntimeManuals_ContainOnlyCapabilitiesUsageAndBothStylesWithoutOutcomeGuidance()
     {
         var bundle = AgentSkillStore.Current;
         var mainPrompt = bundle.Prompts[AgentPromptSection.Main];
@@ -625,6 +665,7 @@ public sealed class AuthoringAndPipelineTests
 
         var spriteManual = File.ReadAllText(bundle.Manuals.Single(m => m.Name == "sprite_prompts_and_matting").FilePath, Encoding.UTF8);
         spriteManual.Should().Contain(BuiltInPromptGuard.StyleModule1Verbatim);
+        spriteManual.Should().Contain(BuiltInPromptGuard.StyleModule2Verbatim);
     }
 
     private sealed class AgentRegressionTests_JailbreakTransport : IChatTransport
@@ -1217,6 +1258,38 @@ public sealed class AuthoringAndPipelineTests
             }
             hasCompiledIvt.Should().BeTrue("compiled GiantCreatureFramework.Agent.dll must emit InternalsVisibleTo(\"GiantCreatureFramework.Agent.Tests\")");
         }
+    }
+
+    [TestMethod]
+    public void CameraShakeSetting_IsDisabledByDefaultAndConfigurableInModSettings()
+    {
+        var repoRoot = FindRepoRoot();
+        var modSrc = File.ReadAllText(Path.Combine(repoRoot, "Source", "GiantCreatureFramework", "GiantCreatureFrameworkMod.cs"));
+        var vfxSrc = File.ReadAllText(Path.Combine(repoRoot, "Source", "GiantCreatureFramework", "Rendering", "GiantVfxSystem.cs"));
+
+        modSrc.Should().Contain("public bool enableCameraShake = false;");
+        modSrc.Should().Contain("Scribe_Values.Look(ref enableCameraShake, \"gcf_enableCameraShake\", defaultValue: false);");
+        modSrc.Should().Contain("\"GCF_Setting_EnableCameraShake\".Translate()");
+        vfxSrc.Should().Contain("TryDoCameraShake");
+        vfxSrc.Should().Contain("IsCameraShakeEnabled");
+    }
+
+    [TestMethod]
+    public void MultiCellProjectileAndExplosion_EnforcesPerProjectileGiantDeduplicationAndModCompatibility()
+    {
+        var repoRoot = FindRepoRoot();
+        var patchesSrc = File.ReadAllText(Path.Combine(repoRoot, "Source", "GiantCreatureFramework", "Patches", "HarmonyPatches_CombatAndHitbox.cs"));
+        var combatSrc = File.ReadAllText(Path.Combine(repoRoot, "Source", "GiantCreatureFramework", "Combat", "GiantCombatMechanicsUtility.cs"));
+
+        patchesSrc.Should().Contain("projectileStruckGiantsTable");
+        patchesSrc.Should().Contain("Projectile_CanHit_Postfix");
+        patchesSrc.Should().Contain("HasProjectileStruckGiant(__instance, giant)");
+        patchesSrc.Should().Contain("TryRecordProjectileGiantImpact(__instance, giant)");
+        patchesSrc.Should().Contain("ClearProjectileImpactRecords(__instance)");
+        patchesSrc.Should().Contain("ThingRequestGroup.ProjectileInterceptor");
+        patchesSrc.Should().Contain("ProjectileLandedRef(__instance)");
+        patchesSrc.Should().Contain("resultingLine.Dest != giant.Position");
+        combatSrc.Should().Contain("NotifyExplosionPrimaryBoneRouted");
     }
 
     private static string FindRepoRoot()

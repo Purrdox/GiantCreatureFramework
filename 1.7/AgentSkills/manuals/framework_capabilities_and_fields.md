@@ -7,6 +7,7 @@
 | 能力 | 挂载位置或入口 | 关键类型 |
 | --- | --- | --- |
 | 骨架、动作、蒙皮、柔性链、视觉挂点 | `ThingDef.comps` 绑定骨架，再配置骨架子项 | `CompProperties_GiantRig`、`GiantRigDef`、`GiantAnimDef` |
+| 巨兽顶层定义、离场高空入场动画与防跨墙锁定 | 独立 `Defs` 顶层定义 | `GiantCreatureDef`、`GiantEntryAnimationDef`、`Skyfaller_GiantEntryIncoming` |
 | 多格受击、碰撞、寻路避让、尸体占格 | 骨架及骨骼字段 | `GiantRigDef`、`BoneNodeDef` |
 | 断肢、弱点、护甲、痛觉与核心死亡规则 | 骨架与解剖映射 | `GiantRigDef`、`BoneNodeDef` |
 | 部位近战、远程、弹射与并发动作 | `BoneNodeDef.partAttacks` | `GiantPartAttackDef` |
@@ -113,7 +114,8 @@
 | 水面与海生水栖 | `aquaticLocomotion.aquaticMode`：`None` / `Amphibious` / `WaterOnly` | 浅水/齐胸水/深水/海洋/内河/沼泽/毒水通行、吃水净空、岸线避让、水陆移速倍率、水中动画、浮力与水花尾迹、世界海洋/海岸/内河航行 |
 | 空地切换 | `flightLocomotion.flightMode`：`None` / `AlwaysAirborne` / `TakeoffAndLanding` | 起降动画与时长、自动起降条件、越障、升力损伤、空中近战规则、阴影 |
 | 航空机动 | `flightVehicleLocomotion.airframeType`：`None` / `FixedWing` / `RotorcraftVTOL` / `HeavyAirship` | 最小空速、盘旋、悬停、滚转、推力、减速、地面滑行、炮塔稳定 |
-| 入场飞行 | `flightEntry.enabled` | `flightAnim`、`durationTicks`、`startOffsetCells`、`startAltitudeOffset`、落地表现 |
+| 离场高空入场与边缘着陆 | `GiantCreatureDef.entryAnimation.enabled` | `style`（`SkyDescent` / `SupersonicComet` / `DropPod` / `FlybyReturn`）、`landingZone`（`ColonyOutskirtsEdge` / `MapEdge` / `NearRequestedCell`）、`approachAnim`、`maneuverAnim`、`circleAnim`、`diveAnim`、`flareLandAnim`、`postLandAnim`、`minDistanceFromColony`；入场期间 `Pawn` 存于 `Skyfaller` 内视为未在地图上，触地强制 `Grounded` 落在开阔陆地 |
+| 防跨墙目标锁定 | `GiantCreatureDef.blockCrossWallTargetLock`（默认 `true`） | 阻断隔墙目标获取、仇恨保持、部件近战/远程预热与注视追踪 |
 
 运动配置块挂在 `GiantRigDef` 下（或 `steering` 同名字段下）；`vehicleLocomotion` 与 `flightVehicleLocomotion` 不能同时启用，但 `aquaticLocomotion` 可独立用于生物型海生/两栖巨兽，也可与 `vehicleLocomotion`（例如 `chassisType=Naval` 水面舰船或 `Hover` 气垫艇）或 `flightLocomotion`（水上起降飞行生物/水上飞机）配合使用。
 
@@ -193,6 +195,52 @@
 使用表格时先看前文的挂载位置、约束和专属限制；字段存在不等于任意组合都有效。`CompProperties_GiantCrew` 的构造覆盖值见第 2 节。动画 `scale` 虽有字段，当前动画采样与校验不支持用它缩放部件。
 
 ### 骨架、动画与显示
+
+#### `GiantCreatureDef`
+
+来源：`Source/GiantCreatureFramework/Core/GiantCreatureDef.cs`。 继承：`Def`。
+
+| 字段 | 类型 | 源码初始值 |
+| --- | --- | --- |
+| `raceDef` | `ThingDef` | `默认值（引用类型为 null）` |
+| `pawnKindDef` | `PawnKindDef` | `默认值（引用类型为 null）` |
+| `rigDef` | `GiantRigDef` | `默认值（引用类型为 null）` |
+| `blockCrossWallTargetLock` | `bool` | `true` |
+| `entryAnimation` | `GiantEntryAnimationDef` | `默认值（引用类型为 null）` |
+
+#### `GiantEntryAnimationDef`
+
+来源：`Source/GiantCreatureFramework/Core/GiantCreatureDef.cs`。
+
+| 字段 | 类型 | 源码初始值 |
+| --- | --- | --- |
+| `enabled` | `bool` | `true` |
+| `autoTriggerOnLiveMapSpawn` | `bool` | `true` |
+| `triggerForPlayerFaction` | `bool` | `false` |
+| `style` | `GiantEntryStyle` | `GiantEntryStyle.SkyDescent` |
+| `landingZone` | `GiantEntryLandingZone` | `GiantEntryLandingZone.ColonyOutskirtsEdge` |
+| `skyfallerDef` | `ThingDef` | `默认值（引用类型为 null）` |
+| `approachAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `maneuverAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `circleAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `diveAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `flareLandAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `postLandAnim` | `GiantAnimDef` | `默认值（引用类型为 null）` |
+| `durationTicks` | `int` | `135` |
+| `flareDurationTicks` | `int` | `32` |
+| `postLandWingFoldTicks` | `int` | `32` |
+| `postLandTakeoffLockoutTicks` | `int` | `240` |
+| `startOffsetCells` | `float` | `24f` |
+| `startAltitudeCells` | `float` | `16f` |
+| `minDistanceFromColony` | `float` | `42f` |
+| `minEdgeMarginCells` | `int` | `6` |
+| `maxEdgeBandDepthCells` | `int` | `28` |
+| `landingDustScale` | `float` | `3.6f` |
+| `landingCameraShake` | `float` | `0.45f` |
+| `cometTint` | `Color` | `new Color(0.95f, 0.14f, 0.20f, 0.95f)` |
+| `approachSoundDef` | `SoundDef` | `默认值（引用类型为 null）` |
+| `approachSoundTicksBeforeImpact` | `int` | `95` |
+| `landingSoundDef` | `SoundDef` | `默认值（引用类型为 null）` |
 
 #### `CompProperties_GiantRig`
 
@@ -1325,6 +1373,8 @@
 - `GiantCockpitControlMode`：`Dormant`、`Autonomous`、`Piloted`。
 - `GiantCockpitRole`：`PrimaryPilot`、`Gunner`、`Commander`、`Passenger`。
 - `GiantEmitterFireMode`：`Alternating`、`PrimaryWithFallback`、`Salvo`。
+- `GiantEntryLandingZone`：`ColonyOutskirtsEdge`、`MapEdge`、`NearRequestedCell`。
+- `GiantEntryStyle`：`SkyDescent`、`SupersonicComet`、`DropPod`、`FlybyReturn`。
 - `GiantFlightMode`：`None`、`AlwaysAirborne`、`TakeoffAndLanding`。
 - `GiantHitVfxKind`：`Auto`、`Sparks`、`FleshBlood`、`BioferriteDark`、`PlasmaFlash`、`None`。
 - `GiantPartArcReference`：`HullHeading`、`BoneWorldAngle`。

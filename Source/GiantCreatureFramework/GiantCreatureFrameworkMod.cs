@@ -14,6 +14,7 @@ namespace GiantCreatureFramework
         public bool drawCollisionCells = false;
         public bool drawHitCells = false;
         public bool drawSkeleton = false;
+        public bool enableCameraShake = false;
         public bool enableDebugPanel = false;
         public bool enableAuthoringTerminal = false;
 
@@ -23,6 +24,7 @@ namespace GiantCreatureFramework
             Scribe_Values.Look(ref drawCollisionCells, "gcf_drawCollisionCells", defaultValue: false);
             Scribe_Values.Look(ref drawHitCells, "gcf_drawHitCells", defaultValue: false);
             Scribe_Values.Look(ref drawSkeleton, "gcf_drawSkeleton", defaultValue: false);
+            Scribe_Values.Look(ref enableCameraShake, "gcf_enableCameraShake", defaultValue: false);
             Scribe_Values.Look(ref enableDebugPanel, "gcf_enableDebugPanel", defaultValue: false);
             Scribe_Values.Look(ref enableAuthoringTerminal, "gcf_enableAuthoringTerminal", defaultValue: false);
 
@@ -37,6 +39,7 @@ namespace GiantCreatureFramework
             drawCollisionCells = false;
             drawHitCells = false;
             drawSkeleton = false;
+            enableCameraShake = false;
             enableDebugPanel = false;
             enableAuthoringTerminal = false;
             ApplyToRuntime();
@@ -49,6 +52,7 @@ namespace GiantCreatureFramework
             GiantFootprintMapComponent.GlobalDebugDrawHitCells = drawHitCells;
             GiantFootprintMapComponent.GlobalDebugDrawFootprints = drawCollisionCells && drawHitCells;
             GiantFootprintMapComponent.GlobalDebugDrawSkeleton = drawSkeleton;
+            GiantVfxSystem.GlobalEnableCameraShake = enableCameraShake;
             GiantCreatureFrameworkMod.NotifyDebugPanelState(enableDebugPanel);
             GiantCreatureFrameworkMod.NotifyAuthoringTerminalState(enableAuthoringTerminal);
         }
@@ -190,6 +194,10 @@ namespace GiantCreatureFramework
                 "GCF_Setting_DrawSkeleton".Translate(),
                 ref s.drawSkeleton,
                 "GCF_Setting_DrawSkeleton_Desc".Translate());
+            listing.CheckboxLabeled(
+                "GCF_Setting_EnableCameraShake".Translate(),
+                ref s.enableCameraShake,
+                "GCF_Setting_EnableCameraShake_Desc".Translate());
             listing.CheckboxLabeled(
                 "GCF_Setting_EnableDebugPanel".Translate(),
                 ref s.enableDebugPanel,
@@ -643,15 +651,18 @@ namespace GiantCreatureFramework
 
         private static bool IsStaleLookupOwner(Thing parent)
         {
-            if (parent == null || parent.Destroyed || parent.Discarded)
+            if (parent == null || parent.Discarded)
             {
                 return true;
             }
-            if (parent is Pawn p && p.Dead && (p.Corpse == null || p.Corpse.Destroyed || p.Corpse.Discarded))
+            // A dead giant is itself flagged Destroyed while its corpse still draws through this rig,
+            // so its entry stays live for as long as the corpse exists.
+            if (parent is Pawn p && p.Dead)
             {
-                return true;
+                Corpse corpse = p.Corpse;
+                return corpse == null || corpse.Destroyed || corpse.Discarded;
             }
-            return false;
+            return parent.Destroyed;
         }
 
         public static void PruneStaleEntries()
@@ -948,6 +959,7 @@ namespace GiantCreatureFramework
             GiantSkinnedSeveredTextureCache.InvalidateAll();
             GiantWorldRenderer.ClearAllWorldMaterialCaches();
             WorldObject_Giant.ClearStaticState();
+            GiantCrewProvisionsUtility.ClearStaticState();
             GiantTargetAimTracker.ClearAll();
             GiantDormantLockRegistry.ClearAll();
             CompAbilityEffect_AbyssalQuake.ClearAllPendingCrossings();
@@ -956,6 +968,8 @@ namespace GiantCreatureFramework
             CompGiantRig.ClearThreadStaticPoseCache();
             GiantPartCombatUtility.ClearStaticScratch();
             GiantCombatMechanicsUtility.ClearStaticCaches();
+            GiantCreatureDef.InvalidateLookupCache();
+            GiantEntryUtility.ClearAllStaticState();
             Dialog_GiantDebugPanel.ClearCrossSaveState();
             DebugActions_GiantCreature.ClearAllStaticDebugRefs();
             CrossSaveCacheCleared?.Invoke();
@@ -1004,6 +1018,8 @@ namespace GiantCreatureFramework
         static GiantCreatureFrameworkBootstrap()
         {
             GiantFastLookup.BuildDefShortHashTable();
+            GiantCreatureDef.InvalidateLookupCache();
+            GiantMotionOverrideRegistry.Register(new GiantEntryMotionOverrideProvider());
             GiantCreatureFrameworkMod.Settings.ApplyToRuntime();
             AttachCockpitInspectorTabs();
             GiantRenderIsolationGuard.InitializeCleanRenderStub();
@@ -1061,29 +1077,58 @@ namespace GiantCreatureFramework
         public static void AttachCockpitInspectorTabs()
         {
             List<ThingDef> allDefs = DefDatabase<ThingDef>.AllDefsListForReading;
-            if (allDefs == null)
+            if (allDefs != null)
+            {
+                for (int i = 0; i < allDefs.Count; i++)
+                {
+                    ThingDef def = allDefs[i];
+                    if (def != null && def.HasComp(typeof(CompGiantCockpit)))
+                    {
+                        EnsureCockpitTabsForDef(def);
+                    }
+                }
+            }
+
+            WorldObjectDef worldGiantDef = DefDatabase<WorldObjectDef>.GetNamedSilentFail("GCF_WorldGiant");
+            if (worldGiantDef != null)
+            {
+                worldGiantDef.inspectorTabs ??= new List<Type>();
+                if (!worldGiantDef.inspectorTabs.Contains(typeof(WITab_GiantProvisions)))
+                {
+                    worldGiantDef.inspectorTabs.Add(typeof(WITab_GiantProvisions));
+                }
+                worldGiantDef.inspectorTabsResolved ??= new List<InspectTabBase>();
+                InspectTabBase worldTab = InspectTabManager.GetSharedInstance(typeof(WITab_GiantProvisions));
+                if (worldTab != null && !worldGiantDef.inspectorTabsResolved.Contains(worldTab))
+                {
+                    worldGiantDef.inspectorTabsResolved.Add(worldTab);
+                }
+            }
+        }
+
+        public static void EnsureCockpitTabsForDef(ThingDef def)
+        {
+            if (def == null)
             {
                 return;
             }
-            InspectTabBase sharedTab = null;
-            for (int i = 0; i < allDefs.Count; i++)
+            def.inspectorTabs ??= new List<Type>();
+            def.inspectorTabsResolved ??= new List<InspectTabBase>();
+
+            AttachSingleTab(def, typeof(ITab_GiantCockpit));
+            AttachSingleTab(def, typeof(ITab_GiantProvisions));
+        }
+
+        private static void AttachSingleTab(ThingDef def, Type tabType)
+        {
+            if (!def.inspectorTabs.Contains(tabType))
             {
-                ThingDef def = allDefs[i];
-                if (def == null || !def.HasComp(typeof(CompGiantCockpit)))
-                {
-                    continue;
-                }
-                def.inspectorTabs ??= new List<Type>();
-                if (!def.inspectorTabs.Contains(typeof(ITab_GiantCockpit)))
-                {
-                    def.inspectorTabs.Add(typeof(ITab_GiantCockpit));
-                }
-                def.inspectorTabsResolved ??= new List<InspectTabBase>();
-                sharedTab ??= InspectTabManager.GetSharedInstance(typeof(ITab_GiantCockpit));
-                if (sharedTab != null && !def.inspectorTabsResolved.Contains(sharedTab))
-                {
-                    def.inspectorTabsResolved.Add(sharedTab);
-                }
+                def.inspectorTabs.Add(tabType);
+            }
+            InspectTabBase sharedTab = InspectTabManager.GetSharedInstance(tabType);
+            if (sharedTab != null && !def.inspectorTabsResolved.Contains(sharedTab))
+            {
+                def.inspectorTabsResolved.Add(sharedTab);
             }
         }
     }

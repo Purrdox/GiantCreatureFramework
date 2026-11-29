@@ -165,6 +165,27 @@ namespace GiantCreatureFramework
             return drewAny;
         }
 
+        public void DrawOffMapEntryShadow(Vector3 groundTrackWorldPos, float headingDeg, float heightRatio01)
+        {
+            if (!UnityData.IsInMainThread || RigDef == null)
+            {
+                return;
+            }
+            float clampedH = Mathf.Clamp01(heightRatio01);
+            float scale = Mathf.Lerp(1.0f, 0.46f, clampedH);
+            float alpha = Mathf.Lerp(0.92f, 0.24f, clampedH);
+            Vector3 shadowPos = new Vector3(
+                groundTrackWorldPos.x + 0.45f * clampedH,
+                0f,
+                groundTrackWorldPos.z - 0.55f * clampedH);
+            bool drewCustom = TryDrawCustomRigShadowTexture(shadowPos, headingDeg, scale, alpha * 0.75f);
+            bool drewSkel = TryDrawSkeletalGroundShadow(shadowPos, headingDeg, scale, alpha);
+            if (!drewCustom && !drewSkel)
+            {
+                GiantVfxSystem.DrawFlightGroundShadow(shadowPos, headingDeg, scale, alpha);
+            }
+        }
+
         public override void PostDraw()
         {
             base.PostDraw();

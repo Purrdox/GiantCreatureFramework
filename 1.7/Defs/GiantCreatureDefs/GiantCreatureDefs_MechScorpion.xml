@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <GiantCreatureFramework.GiantCreatureDef>
+    <defName>GCF_Creature_MechScorpion</defName>
+    <label>heavy mech scorpion</label>
+    <raceDef>GCF_MechScorpion</raceDef>
+    <pawnKindDef>GCF_MechScorpion</pawnKindDef>
+    <rigDef>GCF_Rig_MechScorpion</rigDef>
+    <blockCrossWallTargetLock>true</blockCrossWallTargetLock>
+    <entryAnimation>
+      <enabled>false</enabled>
+      <autoTriggerOnLiveMapSpawn>false</autoTriggerOnLiveMapSpawn>
+      <style>DropPod</style>
+      <landingZone>ColonyOutskirtsEdge</landingZone>
+      <durationTicks>110</durationTicks>
+      <startOffsetCells>3</startOffsetCells>
+      <startAltitudeCells>22</startAltitudeCells>
+      <minDistanceFromColony>38</minDistanceFromColony>
+    </entryAnimation>
+  </GiantCreatureFramework.GiantCreatureDef>
+</Defs>

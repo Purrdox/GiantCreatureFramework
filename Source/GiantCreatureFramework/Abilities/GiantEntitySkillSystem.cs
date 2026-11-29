@@ -284,7 +284,7 @@ namespace GiantCreatureFramework
                 ignoredThings: new List<Thing> { caster },
                 doVisualEffects: !GiantVfxSystem.IsRigVfxEnabled(caster, rig),
                 doSoundEffects: resolvedExplosionSound != null,
-                screenShakeFactor: 1.25f);
+                screenShakeFactor: GiantVfxSystem.IsCameraShakeEnabled ? 1.25f : 0f);
 
             foreach (Thing t in GenRadial.RadialDistinctThingsAround(center, map, quakeProps.radius, useCenter: true))
             {
@@ -711,9 +711,11 @@ namespace GiantCreatureFramework
                 return null;
             }
             Thing target = pawn.mindState?.enemyTarget;
+            CompGiantRig rig = GiantFastLookup.TryGetRig(pawn);
             if (target == null || target.Destroyed || !target.Spawned || target.Map != pawn.Map ||
                 (target is Pawn tp && (tp.Dead || tp.Downed)) ||
                 !GiantPartCombatRuntime.IsValidHostileThing(pawn, target) ||
+                !GiantPartCombatUtility.HasClearLineOfSightToTarget(pawn, rig, target) ||
                 pawn.Position.DistanceTo(target.Position) > radius)
             {
                 IAttackTarget found = GiantPartCombatUtility.FindBestAttackTargetForSearcher(

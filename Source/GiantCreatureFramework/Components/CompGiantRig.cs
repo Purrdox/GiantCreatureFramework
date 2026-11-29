@@ -132,6 +132,7 @@ namespace GiantCreatureFramework
         // Flight entry state (swooping in from aloft and folding wings on touchdown)
         private bool flightEntryActive;
         private bool flightEntryCompleted;
+        private bool offMapEntryCompleted;
         private int flightEntryElapsedTicks;
         private int flightEntryDurationTicks;
         private Vector2 flightStartXZ;
@@ -145,6 +146,12 @@ namespace GiantCreatureFramework
         private bool draftedStateInitialized;
 
         public bool IsFlyingEntry => flightEntryActive;
+        public bool HasCompletedEntryAnimation => offMapEntryCompleted || flightEntryCompleted;
+        public void MarkEntryAnimationCompleted()
+        {
+            offMapEntryCompleted = true;
+            flightEntryCompleted = true;
+        }
         public int FlightEntryElapsedTicks => flightEntryElapsedTicks;
         public GiantAnimState AnimState => animState;
         public string ActiveOneShotAnimDefName => activeOneShotAnim?.defName;
@@ -244,6 +251,9 @@ namespace GiantCreatureFramework
         private volatile GiantRenderSnapshot latestSnapshot;
         private readonly GiantFootprintData footprint = new GiantFootprintData();
         private BoneWorldPose[] shadowPoseScratch;
+        private int cachedRestOccupiedCells = -1;
+        private GiantRigDef cachedOccupiedCellsRigDef;
+        private bool cachedOccupiedCellsUsedMasks;
 
         private bool healthStateDirty = true;
         private int lastCheckedHediffCount = -1;
@@ -545,6 +555,7 @@ namespace GiantCreatureFramework
             Scribe_Values.Look(ref deathAnimCompleted, "gcf_deathAnimDone", defaultValue: false);
             Scribe_Values.Look(ref flightEntryActive, "gcf_flightEntryActive", defaultValue: false);
             Scribe_Values.Look(ref flightEntryCompleted, "gcf_flightEntryDone", defaultValue: false);
+            Scribe_Values.Look(ref offMapEntryCompleted, "gcf_offMapEntryDone", defaultValue: false);
             Scribe_Values.Look(ref flightEntryElapsedTicks, "gcf_flightEntryElapsed", 0);
             Scribe_Values.Look(ref flightEntryDurationTicks, "gcf_flightEntryDur", 0);
             Scribe_Values.Look(ref flightStartXZ, "gcf_flightStartXZ", Vector2.zero);
@@ -580,6 +591,11 @@ namespace GiantCreatureFramework
             {
                 EnsureBuffersInitialized();
                 aquaticLocomotion?.ExposeData();
+            }
+
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && Pawn != null)
+            {
+                GiantFastLookup.Register(Pawn, this);
             }
 
             if (Scribe.mode == LoadSaveMode.PostLoadInit && Pawn != null && !Pawn.Dead)
@@ -749,20 +765,6 @@ namespace GiantCreatureFramework
                 IntensityScale = Mathf.Clamp(RigDef?.steering?.intensityScale ?? 1.0f, 0.25f, 2.0f),
                 EnableNeckIdleAndGaitArticulation = RigDef?.steering?.enableNeckIdleAndGaitArticulation ?? true
             };
-
-            if (!respawningAfterLoad
-                && !flightEntryCompleted
-                && RigDef?.flightEntry != null
-                && RigDef.flightEntry.enabled
-                && Pawn != null
-                && Pawn.Spawned
-                && !Pawn.Dead
-                && !Pawn.Downed
-                && Pawn.Map != null
-                && !Pawn.InContainerEnclosed)
-            {
-                BeginFlightEntry();
-            }
 
             EvaluateCurrentPoseAndPublish(0f);
             RebuildFootprintNow(notifyMap: false);
@@ -950,6 +952,89 @@ namespace GiantCreatureFramework
                 TickPersistentBoneAuras(now);
                 GiantBloodFilthUtility.TickGroundedBleedingDrip(Pawn, this, now);
             }
+        }
+
+        public int GetEffectiveOccupiedCellCount()
+        {
+            if (RigDef == null)
+            {
+                return 1;
+            }
+            if (UnityData.IsInMainThread && !alphaMasksLoaded)
+            {
+                EnsureAlphaMasksLoaded();
+            }
+            bool masksReady = alphaMasksLoaded && alphaMasks != null && ReferenceEquals(alphaMasksLoadedRigDef, RigDef);
+            if (cachedRestOccupiedCells > 0
+                && ReferenceEquals(cachedOccupiedCellsRigDef, RigDef)
+                && (cachedOccupiedCellsUsedMasks || !masksReady))
+            {
+                return cachedRestOccupiedCells;
+            }
+
+            ReadOnlySpan<TextureAlphaMask> maskSpan = masksReady ? alphaMasks : ReadOnlySpan<TextureAlphaMask>.Empty;
+            int count = GiantCombatMechanicsUtility.ComputeRestPoseOccupiedCellCount(
+                RigDef,
+                maskSpan,
+                footprint,
+                Pawn,
+                out bool usedMasks);
+            cachedRestOccupiedCells = Mathf.Max(1, count);
+            cachedOccupiedCellsRigDef = RigDef;
+            cachedOccupiedCellsUsedMasks = usedMasks;
+            return cachedRestOccupiedCells;
+        }
+
+        public void SetOccupiedCellCountForTest(int occupiedCells)
+        {
+            cachedRestOccupiedCells = Mathf.Max(1, occupiedCells);
+            cachedOccupiedCellsRigDef = RigDef;
+            cachedOccupiedCellsUsedMasks = true;
+        }
+
+        public override float GetStatFactor(StatDef stat)
+        {
+            if (stat == null || !GiantCombatMechanicsUtility.IsBiologicalGiantForHealing(Pawn, this))
+            {
+                return 1f;
+            }
+            if (stat == StatDefOf.InjuryHealingFactor || string.Equals(stat.defName, "InjuryHealingFactor", StringComparison.Ordinal))
+            {
+                return GiantCombatMechanicsUtility.ComputeOccupiedCellNaturalHealingFactor(GetEffectiveOccupiedCellCount(), RigDef);
+            }
+            if (stat == StatDefOf.ImmunityGainSpeed || string.Equals(stat.defName, "ImmunityGainSpeed", StringComparison.Ordinal))
+            {
+                return GiantCombatMechanicsUtility.ComputeOccupiedCellImmunityGainFactor(GetEffectiveOccupiedCellCount(), RigDef);
+            }
+            return 1f;
+        }
+
+        public override void GetStatsExplanation(StatDef stat, System.Text.StringBuilder sb, string whitespace = "")
+        {
+            if (sb == null || stat == null || !GiantCombatMechanicsUtility.IsBiologicalGiantForHealing(Pawn, this))
+            {
+                return;
+            }
+            bool isInjuryHealing = stat == StatDefOf.InjuryHealingFactor || string.Equals(stat.defName, "InjuryHealingFactor", StringComparison.Ordinal);
+            bool isImmunityGain = stat == StatDefOf.ImmunityGainSpeed || string.Equals(stat.defName, "ImmunityGainSpeed", StringComparison.Ordinal);
+            if (!isInjuryHealing && !isImmunityGain)
+            {
+                return;
+            }
+
+            int occupiedCells = GetEffectiveOccupiedCellCount();
+            float factor = isInjuryHealing
+                ? GiantCombatMechanicsUtility.ComputeOccupiedCellNaturalHealingFactor(occupiedCells, RigDef)
+                : GiantCombatMechanicsUtility.ComputeOccupiedCellImmunityGainFactor(occupiedCells, RigDef);
+            if (Mathf.Abs(factor - 1f) <= 0.001f)
+            {
+                return;
+            }
+
+            string label = LanguageDatabase.activeLanguage != null
+                ? "GCF_Stat_GiantBodyScaleFactor".Translate(occupiedCells).ToString()
+                : $"Colossal physique ({occupiedCells} cells)";
+            sb.AppendLine(whitespace + label + ": " + factor.ToStringByStyle(ToStringStyle.PercentZero, ToStringNumberSense.Factor));
         }
 
     }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using RimWorld;
 using Unity.Collections;
@@ -161,6 +162,69 @@ namespace GiantCreatureFramework
         private static readonly AccessTools.FieldRef<Projectile, bool> ProjectilePreventFriendlyFireRef =
             AccessTools.FieldRefAccess<Projectile, bool>("preventFriendlyFire");
 
+        private static readonly AccessTools.FieldRef<Projectile, bool> ProjectileLandedRef =
+            AccessTools.FieldRefAccess<Projectile, bool>("landed");
+
+        private static readonly ConditionalWeakTable<Projectile, HashSet<int>> projectileStruckGiantsTable =
+            new ConditionalWeakTable<Projectile, HashSet<int>>();
+
+        public static bool HasProjectileStruckGiant(Projectile projectile, Pawn giant)
+        {
+            if (projectile == null || giant == null)
+            {
+                return false;
+            }
+            return HasProjectileStruckGiantId(projectile, giant.thingIDNumber);
+        }
+
+        public static bool HasProjectileStruckGiantId(Projectile projectile, int giantThingId)
+        {
+            if (projectile == null || giantThingId == 0)
+            {
+                return false;
+            }
+            return projectileStruckGiantsTable.TryGetValue(projectile, out HashSet<int> set) && set.Contains(giantThingId);
+        }
+
+        public static bool TryRecordProjectileGiantImpact(Projectile projectile, Pawn giant)
+        {
+            if (projectile == null || giant == null)
+            {
+                return false;
+            }
+            return TryRecordProjectileGiantImpactId(projectile, giant.thingIDNumber);
+        }
+
+        public static bool TryRecordProjectileGiantImpactId(Projectile projectile, int giantThingId)
+        {
+            if (projectile == null || giantThingId == 0)
+            {
+                return false;
+            }
+            HashSet<int> set = projectileStruckGiantsTable.GetOrCreateValue(projectile);
+            return set.Add(giantThingId);
+        }
+
+        public static void ClearProjectileImpactRecords(Projectile projectile)
+        {
+            if (projectile != null)
+            {
+                projectileStruckGiantsTable.Remove(projectile);
+            }
+        }
+
+        private static void InvokeProjectileImpact(Projectile projectile, Thing hitThing, bool blockedByShield)
+        {
+            if (ProjectileImpactFast != null)
+            {
+                ProjectileImpactFast(projectile, hitThing, blockedByShield);
+            }
+            else
+            {
+                ProjectileImpactMethod?.Invoke(projectile, new object[] { hitThing, blockedByShield });
+            }
+        }
+
         private static readonly FieldInfo TargeterCasterField =
             AccessTools.Field(typeof(Targeter), "caster");
 
@@ -233,11 +297,26 @@ namespace GiantCreatureFramework
         }
 
         /// <summary>
+        /// Prevents a single Projectile instance from striking the same multi-cell Giant Creature more than once
+        /// across consecutive flight ticks or landing resolution.
+        /// </summary>
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Projectile), "CanHit")]
+        public static void Projectile_CanHit_Postfix(Projectile __instance, Thing thing, ref bool __result)
+        {
+            if (__result && thing is Pawn pawn && HasProjectileStruckGiant(__instance, pawn))
+            {
+                __result = false;
+            }
+        }
+
+        /// <summary>
         /// Intercepts projectiles along [lastExactPos -> newExactPos] against any Giant Creature's
         /// texture-mapped HitCells and exact 512x512 alpha bitmasks, impacting at the struck limb's world cell
         /// and routing damage to that bone's linked BodyPartRecord.
         /// </summary>
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.Low)]
         [HarmonyPatch(typeof(Projectile), "CheckForFreeInterceptBetween")]
         public static bool Projectile_CheckForFreeInterceptBetween_Prefix(
             Projectile __instance,
@@ -259,6 +338,21 @@ namespace GiantCreatureFramework
             if (mapComp == null || !mapComp.HasAnyGiants || !mapComp.MightSegmentIntersectAnyGiantHitbox(lastExactPos, newExactPos))
             {
                 return true;
+            }
+
+            List<Thing> interceptors = map.listerThings?.ThingsInGroup(ThingRequestGroup.ProjectileInterceptor);
+            if (interceptors != null)
+            {
+                for (int i = 0; i < interceptors.Count; i++)
+                {
+                    CompProjectileInterceptor interceptor = interceptors[i].TryGetComp<CompProjectileInterceptor>();
+                    if (interceptor != null && interceptor.CheckIntercept(__instance, lastExactPos, newExactPos))
+                    {
+                        InvokeProjectileImpact(__instance, null, blockedByShield: true);
+                        __result = true;
+                        return false;
+                    }
+                }
             }
 
             Vector3 origin = ProjectileOriginRef(__instance);
@@ -291,7 +385,8 @@ namespace GiantCreatureFramework
                     {
                         CompGiantRig comp = candidates[i];
                         Pawn giant = comp?.Pawn;
-                        if (giant == null || !giant.Spawned || giant == launcher || !testedGiants.Add(comp))
+                        if (giant == null || !giant.Spawned || giant == launcher || !testedGiants.Add(comp) ||
+                            HasProjectileStruckGiant(__instance, giant))
                         {
                             continue;
                         }
@@ -354,6 +449,8 @@ namespace GiantCreatureFramework
                             hitWorld = sample;
                         }
 
+                        TryRecordProjectileGiantImpact(__instance, giant);
+                        IntVec3 prevPosition = __instance.Position;
                         IntVec3 impactCell = hitWorld.ToIntVec3();
                         if (impactCell.InBounds(map))
                         {
@@ -364,22 +461,23 @@ namespace GiantCreatureFramework
                         PendingBoneHitContext.ScopeState hitScope = PendingBoneHitContext.Push(giant, comp, hitBoneIdx, hitPart, hitWorld);
                         try
                         {
-                            if (ProjectileImpactFast != null)
-                            {
-                                ProjectileImpactFast(__instance, giant, false);
-                            }
-                            else
-                            {
-                                ProjectileImpactMethod.Invoke(__instance, new object[] { giant, false });
-                            }
+                            InvokeProjectileImpact(__instance, giant, blockedByShield: false);
                         }
                         finally
                         {
                             PendingBoneHitContext.Pop(in hitScope);
                         }
 
-                        __result = true;
-                        return false;
+                        if (__instance.Destroyed || !__instance.Spawned || ProjectileLandedRef(__instance))
+                        {
+                            __result = true;
+                            return false;
+                        }
+
+                        if (prevPosition.InBounds(map))
+                        {
+                            __instance.Position = prevPosition;
+                        }
                     }
                 }
             }
@@ -416,6 +514,19 @@ namespace GiantCreatureFramework
             }
 
             IntVec3 pos = __instance.Position;
+            IntVec3 exactCell = __instance.ExactPosition.ToIntVec3();
+            if (exactCell.InBounds(map) && exactCell != pos)
+            {
+                __instance.Position = exactCell;
+                pos = exactCell;
+            }
+
+            if (__instance.usedTarget.HasThing && __instance.usedTarget.Thing is Pawn alreadyStruckGiant &&
+                HasProjectileStruckGiant(__instance, alreadyStruckGiant))
+            {
+                __instance.usedTarget = new LocalTargetInfo(pos);
+            }
+
             List<CompGiantRig> giantsAtDest = mapComp.GetHitGiantsAt(pos);
             if (giantsAtDest == null || giantsAtDest.Count == 0)
             {
@@ -447,7 +558,7 @@ namespace GiantCreatureFramework
             {
                 CompGiantRig comp = giantsAtDest[i];
                 Pawn giant = comp?.Pawn;
-                if (giant == null || !giant.Spawned || giant == launcher)
+                if (giant == null || !giant.Spawned || giant == launcher || HasProjectileStruckGiant(__instance, giant))
                 {
                     continue;
                 }
@@ -513,22 +624,25 @@ namespace GiantCreatureFramework
 
                 if (isIntended || Rand.Chance(hitChance))
                 {
+                    TryRecordProjectileGiantImpact(__instance, giant);
                     BodyPartRecord part = comp.GetBodyPartForBone(boneIdx);
                     PendingBoneHitContext.ScopeState hitScope = PendingBoneHitContext.Push(giant, comp, boneIdx, part, __instance.ExactPosition);
                     try
                     {
-                        if (ProjectileImpactFast != null)
-                        {
-                            ProjectileImpactFast(__instance, giant, false);
-                        }
-                        else
-                        {
-                            ProjectileImpactMethod.Invoke(__instance, new object[] { giant, false });
-                        }
+                        InvokeProjectileImpact(__instance, giant, blockedByShield: false);
                     }
                     finally
                     {
                         PendingBoneHitContext.Pop(in hitScope);
+                    }
+
+                    if (!__instance.Destroyed && __instance.Spawned && !ProjectileLandedRef(__instance))
+                    {
+                        InvokeProjectileImpact(__instance, null, blockedByShield: false);
+                        if (!__instance.Destroyed && __instance.Spawned && !ProjectileLandedRef(__instance))
+                        {
+                            ProjectileLandedRef(__instance) = true;
+                        }
                     }
                     return false;
                 }
@@ -751,6 +865,279 @@ namespace GiantCreatureFramework
             __result = GiantCombatMechanicsUtility.NormalizeGiantBleedRate(___pawn, comp, __result);
         }
 
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Hediff), nameof(Hediff.TendPriority), MethodType.Getter)]
+        public static void Hediff_TendPriority_Postfix(Hediff __instance, ref float __result)
+        {
+            if (GiantFastLookup.IsEmpty || __instance?.pawn == null)
+            {
+                return;
+            }
+            if (GiantFastLookup.TryGetRig(__instance.pawn) is CompGiantRig comp && comp.RigDef != null)
+            {
+                __result = GiantCombatMechanicsUtility.ComputeGiantHediffTendPriority(__instance.pawn, comp, __instance, __result);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(TendUtility), nameof(TendUtility.GetOptimalHediffsToTendWithSingleTreatment))]
+        public static void TendUtility_GetOptimalHediffsToTendWithSingleTreatment_Postfix(
+            Pawn patient,
+            bool usingMedicine,
+            List<Hediff> outHediffsToTend,
+            List<Hediff> tendableHediffsInTendPriorityOrder)
+        {
+            if (GiantFastLookup.IsEmpty || patient == null || outHediffsToTend == null || outHediffsToTend.Count == 0)
+            {
+                return;
+            }
+            if (GiantFastLookup.TryGetRig(patient) is CompGiantRig comp)
+            {
+                GiantCombatMechanicsUtility.ExpandGiantOptimalHediffsToTend(
+                    patient,
+                    comp,
+                    usingMedicine,
+                    outHediffsToTend,
+                    tendableHediffsInTendPriorityOrder);
+            }
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(HediffComp_Infecter), nameof(HediffComp_Infecter.CompPostPostAdd))]
+        public static void HediffComp_Infecter_CompPostPostAdd_Postfix(
+            HediffComp_Infecter __instance,
+            ref int ___ticksUntilInfect)
+        {
+            if (___ticksUntilInfect <= 0 || GiantFastLookup.IsEmpty || __instance?.parent?.pawn == null)
+            {
+                return;
+            }
+            Pawn pawn = __instance.parent.pawn;
+            if (!(GiantFastLookup.TryGetRig(pawn) is CompGiantRig comp)
+                || !GiantCombatMechanicsUtility.IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return;
+            }
+            float partMaxHp = __instance.parent.Part?.def != null
+                ? __instance.parent.Part.def.GetMaxHealth(pawn)
+                : 40f * Mathf.Max(1f, GiantCombatMechanicsUtility.ResolveSafeHealthScale(pawn));
+            float keepChance = GiantCombatMechanicsUtility.ComputeGiantInjuryInfectionPostAddKeepChance(
+                pawn,
+                comp,
+                __instance.parent,
+                partMaxHp,
+                __instance.fromScaria);
+            if (keepChance <= 0f || (keepChance < 0.9999f && Rand.Value > keepChance))
+            {
+                ___ticksUntilInfect = -2;
+            }
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(HediffComp_Infecter), "CheckMakeInfection")]
+        public static bool HediffComp_Infecter_CheckMakeInfection_Prefix(
+            HediffComp_Infecter __instance,
+            ref int ___ticksUntilInfect)
+        {
+            if (GiantFastLookup.IsEmpty || __instance?.parent?.pawn == null)
+            {
+                return true;
+            }
+            Pawn pawn = __instance.parent.pawn;
+            if (!(GiantFastLookup.TryGetRig(pawn) is CompGiantRig comp)
+                || !GiantCombatMechanicsUtility.IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return true;
+            }
+            bool alreadyHasInfection = !__instance.fromScaria
+                && pawn.health?.hediffSet != null
+                && HediffDefOf.WoundInfection != null
+                && pawn.health.hediffSet.HasHediff(HediffDefOf.WoundInfection);
+            float partMaxHp = __instance.parent.Part?.def != null
+                ? __instance.parent.Part.def.GetMaxHealth(pawn)
+                : 40f * Mathf.Max(1f, GiantCombatMechanicsUtility.ResolveSafeHealthScale(pawn));
+            float keepChance = GiantCombatMechanicsUtility.ComputeGiantMakeInfectionKeepChance(
+                pawn,
+                comp,
+                __instance.parent,
+                partMaxHp,
+                __instance.fromScaria,
+                alreadyHasInfection);
+            if (keepChance <= 0f || (keepChance < 0.9999f && Rand.Value > keepChance))
+            {
+                ___ticksUntilInfect = -3;
+                return false;
+            }
+            return true;
+        }
+
+        private struct PendingGiantHealCarryoverState
+        {
+            public Pawn pawn;
+            public int natCount;
+            public float natSumBefore;
+            public float expectedNatBudget;
+            public int tendCount;
+            public float tendSumBefore;
+            public float minTendBudget;
+        }
+
+        [ThreadStatic]
+        private static PendingGiantHealCarryoverState pendingHealCarryover;
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(ImmunityHandler), "ImmunityHandlerTickInterval")]
+        public static void ImmunityHandler_ImmunityHandlerTickInterval_Carryover_Postfix(ImmunityHandler __instance, int delta)
+        {
+            pendingHealCarryover = default;
+            if (GiantFastLookup.IsEmpty || __instance?.pawn == null)
+            {
+                return;
+            }
+            Pawn pawn = __instance.pawn;
+            if (pawn.Dead
+                || !pawn.IsHashIntervalTick(600, delta)
+                || (pawn.needs?.food != null && pawn.needs.food.Starving)
+                || pawn.health?.hediffSet?.hediffs == null
+                || pawn.health.hediffSet.HasRegeneration)
+            {
+                return;
+            }
+            if (!(GiantFastLookup.TryGetRig(pawn) is CompGiantRig comp)
+                || !GiantCombatMechanicsUtility.IsBiologicalGiantForHealing(pawn, comp))
+            {
+                return;
+            }
+
+            List<Hediff> hediffs = pawn.health.hediffSet.hediffs;
+            int natCount = 0;
+            float natSum = 0f;
+            int tendCount = 0;
+            float tendSum = 0f;
+            float minTendQuality = 1f;
+            float stageNatMult = 1f;
+
+            for (int i = 0; i < hediffs.Count; i++)
+            {
+                Hediff h = hediffs[i];
+                if (h == null)
+                {
+                    continue;
+                }
+                HediffStage st = h.CurStage;
+                if (st != null && st.naturalHealingFactor != -1f)
+                {
+                    stageNatMult *= st.naturalHealingFactor;
+                }
+                if (h is Hediff_Injury inj)
+                {
+                    if (inj.CanHealNaturally())
+                    {
+                        natCount++;
+                        natSum += inj.Severity;
+                    }
+                    if (inj.CanHealFromTending())
+                    {
+                        tendCount++;
+                        tendSum += inj.Severity;
+                        HediffComp_TendDuration td = inj.TryGetComp<HediffComp_TendDuration>();
+                        if (td != null && td.tendQuality < minTendQuality)
+                        {
+                            minTendQuality = td.tendQuality;
+                        }
+                    }
+                }
+            }
+
+            if (natCount <= 1 && tendCount <= 1)
+            {
+                return;
+            }
+
+            float healStat = pawn.GetStatValue(StatDefOf.InjuryHealingFactor);
+            float scale = GiantCombatMechanicsUtility.ResolveSafeHealthScale(pawn) * 0.01f * healStat;
+
+            float baseNat = 8f;
+            if (pawn.GetPosture() != PawnPosture.Standing)
+            {
+                baseNat += 4f;
+                Building_Bed bed = pawn.CurrentBed();
+                if (bed?.def?.building != null)
+                {
+                    baseNat += bed.def.building.bed_healPerDay;
+                }
+            }
+            float expectedNat = baseNat * stageNatMult * scale;
+            float tendMult = GenMath.LerpDouble(0f, 1f, 0.5f, 1.5f, Mathf.Clamp01(minTendQuality));
+            float minTend = 8f * tendMult * scale;
+
+            pendingHealCarryover = new PendingGiantHealCarryoverState
+            {
+                pawn = pawn,
+                natCount = natCount,
+                natSumBefore = natSum,
+                expectedNatBudget = expectedNat,
+                tendCount = tendCount,
+                tendSumBefore = tendSum,
+                minTendBudget = minTend
+            };
+        }
+
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(Pawn_HealthTracker), nameof(Pawn_HealthTracker.HealthTickInterval))]
+        public static void Pawn_HealthTracker_HealthTickInterval_Carryover_Postfix(Pawn ___pawn)
+        {
+            PendingGiantHealCarryoverState state = pendingHealCarryover;
+            if (state.pawn == null)
+            {
+                return;
+            }
+            if (state.pawn != ___pawn)
+            {
+                pendingHealCarryover = default;
+                return;
+            }
+            pendingHealCarryover = default;
+
+            if (___pawn == null || ___pawn.Dead || ___pawn.health?.hediffSet?.hediffs == null)
+            {
+                return;
+            }
+
+            List<Hediff> hediffs = ___pawn.health.hediffSet.hediffs;
+            float natAfter = 0f;
+            float tendAfter = 0f;
+            for (int i = 0; i < hediffs.Count; i++)
+            {
+                if (hediffs[i] is Hediff_Injury inj)
+                {
+                    if (inj.CanHealNaturally())
+                    {
+                        natAfter += inj.Severity;
+                    }
+                    if (inj.CanHealFromTending())
+                    {
+                        tendAfter += inj.Severity;
+                    }
+                }
+            }
+
+            float actualNatHealed = state.natSumBefore - natAfter;
+            float leftoverNat = (state.natCount > 1 && actualNatHealed > 0.0001f && actualNatHealed < state.expectedNatBudget - 0.001f)
+                ? (state.expectedNatBudget - actualNatHealed)
+                : 0f;
+
+            float actualTendHealed = state.tendSumBefore - tendAfter;
+            float leftoverTend = (state.tendCount > 1 && actualTendHealed > 0.0001f && actualTendHealed < state.minTendBudget - 0.001f)
+                ? (state.minTendBudget - actualTendHealed)
+                : 0f;
+
+            if (leftoverNat > 0.001f || leftoverTend > 0.001f)
+            {
+                GiantCombatMechanicsUtility.DistributeLeftoverInjuryHealing(___pawn, leftoverNat, leftoverTend);
+            }
+        }
+
         [HarmonyPrefix]
         [HarmonyPatch(typeof(Pawn_HealthTracker), "DropBloodFilth")]
         public static bool Pawn_HealthTracker_DropBloodFilth_Prefix(Pawn ___pawn)
@@ -936,6 +1323,8 @@ namespace GiantCreatureFramework
             ref Vector3 origin,
             LocalTargetInfo intendedTarget)
         {
+            ClearProjectileImpactRecords(__instance);
+
             if (!ActiveGiantVerbShotContext.TryConsumeForLauncher(
                     launcher,
                     out CompGiantRig comp,
@@ -1016,6 +1405,10 @@ namespace GiantCreatureFramework
         [HarmonyPatch(typeof(Projectile), "Impact", new[] { typeof(Thing), typeof(bool) })]
         public static void Projectile_Impact_Prefix(Projectile __instance, Thing hitThing)
         {
+            if (hitThing is Pawn hitPawn && !GiantFastLookup.IsEmpty && GiantFastLookup.TryGetRig(hitPawn) != null)
+            {
+                TryRecordProjectileGiantImpact(__instance, hitPawn);
+            }
             GiantVfxSystem.TrySpawnGiantProjectileImpactVfx(__instance, hitThing);
         }
 
@@ -1037,6 +1430,7 @@ namespace GiantCreatureFramework
                 int boneIdx = comp.Footprint.hitEntryByCell.TryGetValue(cell, out HitCellEntry entry)
                     ? entry.dominantBoneIndex
                     : (explosion != null ? comp.Footprint.FindClosestHitBoneToCell(explosion.Position) : 0);
+                GiantCombatMechanicsUtility.NotifyExplosionPrimaryBoneRouted(explosion, giant, boneIdx);
                 BodyPartRecord part = comp.GetBodyPartForBone(boneIdx);
                 __state = PendingBoneHitContext.Push(giant, comp, boneIdx, part, cell.ToVector3Shifted());
             }
@@ -2137,6 +2531,7 @@ namespace GiantCreatureFramework
             if (currentTarget.HasThing && currentTarget.Thing is Pawn giant &&
                 GiantFastLookup.TryGetRig(giant) is CompGiantRig comp &&
                 resultingLine.Dest.IsValid &&
+                resultingLine.Dest != giant.Position &&
                 comp.Footprint.hitCellSet.Contains(resultingLine.Dest))
             {
                 return new LocalTargetInfo(resultingLine.Dest);
@@ -3546,7 +3941,8 @@ namespace GiantCreatureFramework
                 {
                     continue;
                 }
-                if (!predator.CanReach(cand, PathEndMode.Touch, Danger.Deadly))
+                if (!predator.CanReach(cand, PathEndMode.Touch, Danger.Deadly)
+                    || !GiantPartCombatUtility.HasClearLineOfSightToTarget(predator, rig, cand))
                 {
                     continue;
                 }
@@ -3658,7 +4054,11 @@ namespace GiantCreatureFramework
                     return false;
                 }
                 Thing threat = pawn.mindState?.meleeThreat ?? rig.TryGetActiveProvokedTarget();
-                if (threat != null && !threat.Destroyed && threat.Spawned && threat.Map == pawn.Map)
+                if (threat != null
+                    && !threat.Destroyed
+                    && threat.Spawned
+                    && threat.Map == pawn.Map
+                    && GiantPartCombatUtility.HasClearLineOfSightToTarget(pawn, rig, threat))
                 {
                     if (pawn.mindState != null && pawn.mindState.enemyTarget == null)
                     {

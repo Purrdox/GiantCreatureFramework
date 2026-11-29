@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using RimWorld;
 using UnityEngine;
@@ -85,6 +86,70 @@ namespace GiantCreatureFramework
 
         public static bool IsRecording => recording;
         public static event Action<int, float, Map> OnRecorderFrameStepped;
+
+        private static bool waylithBindAttempted;
+        private static PropertyInfo waylithInstanceProp;
+        private static PropertyInfo waylithWindowProp;
+        private static FieldInfo waylithRedrawField;
+        private static MethodInfo waylithWinShowMethod;
+        private static MethodInfo waylithWinRestoreMethod;
+        private static MethodInfo waylithWinReqRedrawMethod;
+        private static PropertyInfo waylithWinVisibleProp;
+
+        /// <summary>
+        /// Ensures Waylith's Vulkan render loop continues capturing &amp; presenting frames during native recording
+        /// even when the game window is occluded behind another window or the display is idle.
+        /// </summary>
+        private static void EnsureWaylithRenderWakeForCapture(bool restoreWindow = false)
+        {
+            try
+            {
+                if (!waylithBindAttempted)
+                {
+                    waylithBindAttempted = true;
+                    Type appType = GenTypes.GetTypeInAnyAssembly("Waylith.EngineApplication");
+                    if (appType != null)
+                    {
+                        waylithInstanceProp = appType.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static);
+                        waylithWindowProp = appType.GetProperty("Window", BindingFlags.Public | BindingFlags.Instance);
+                        waylithRedrawField = appType.GetField("_redrawRequested", BindingFlags.NonPublic | BindingFlags.Instance);
+                    }
+                    Type winType = GenTypes.GetTypeInAnyAssembly("Waylith.Windowing.IWindow");
+                    if (winType != null)
+                    {
+                        waylithWinShowMethod = winType.GetMethod("Show", Type.EmptyTypes);
+                        waylithWinRestoreMethod = winType.GetMethod("Restore", Type.EmptyTypes);
+                        waylithWinReqRedrawMethod = winType.GetMethod("RequestRedraw", Type.EmptyTypes);
+                        waylithWinVisibleProp = winType.GetProperty("IsVisible", BindingFlags.Public | BindingFlags.Instance);
+                    }
+                }
+
+                object app = waylithInstanceProp?.GetValue(null);
+                if (app == null)
+                {
+                    return;
+                }
+
+                object win = waylithWindowProp?.GetValue(app);
+                if (win != null)
+                {
+                    if (restoreWindow)
+                    {
+                        waylithWinRestoreMethod?.Invoke(win, null);
+                        if (waylithWinVisibleProp?.GetValue(win) is false)
+                        {
+                            waylithWinShowMethod?.Invoke(win, null);
+                        }
+                    }
+                    waylithWinReqRedrawMethod?.Invoke(win, null);
+                }
+
+                waylithRedrawField?.SetValue(app, true);
+            }
+            catch
+            {
+            }
+        }
 
         private static string ResolveFfmpegPath(string requestedPath)
         {
@@ -220,6 +285,7 @@ namespace GiantCreatureFramework
             }
 
             float speed = (req.TicksPerFrame * req.Fps) / 60f;
+            EnsureWaylithRenderWakeForCapture(restoreWindow: true);
             Log.Message(
                 $"[GCF_ARENA_REC] Started native recording -> '{req.OutputPath}' " +
                 $"({req.Fps}fps, {req.TicksPerFrame} tick/frame = {speed:F2}x real-time, " +
@@ -301,8 +367,9 @@ namespace GiantCreatureFramework
 
             if (waitingForReadback)
             {
+                EnsureWaylithRenderWakeForCapture(restoreWindow: missedReadbackFrames >= 4);
                 missedReadbackFrames++;
-                if (missedReadbackFrames >= 6)
+                if (missedReadbackFrames >= 2)
                 {
                     // Re-arm capture request if a render frame skipped swapchain readback
                     missedReadbackFrames = 0;
@@ -380,6 +447,7 @@ namespace GiantCreatureFramework
             {
                 waitingForReadback = true;
                 missedReadbackFrames = 0;
+                EnsureWaylithRenderWakeForCapture();
             }
         }
 
@@ -393,6 +461,7 @@ namespace GiantCreatureFramework
             {
                 return;
             }
+            EnsureWaylithRenderWakeForCapture();
 
             IScreenCaptureBackend backend = ScreenCaptureBackend.Current;
             if (backend == null)

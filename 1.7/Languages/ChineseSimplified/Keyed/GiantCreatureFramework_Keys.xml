@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>在地图上显示巨型单位的贴图受击体积格轮廓（绿色）。</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>显示骨骼</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>在地图上显示巨型单位的骨骼关节枢轴、父子连线与挂点朝向。</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_EnableCameraShake>启用巨兽镜头摇晃</GCF_Setting_EnableCameraShake>
+  <GCF_Setting_EnableCameraShake_Desc>开启后，巨型单位行走脚步、降落触地、技能冲击、部位断离与死亡倒塌时触发镜头震动（默认关闭）。</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>启用调试面板</GCF_Setting_EnableDebugPanel>
   <GCF_Setting_EnableDebugPanel_Desc>开启后在游戏中显示调试面板入口按钮，用于打开巨型生物调试面板；关闭时立即隐藏入口并关闭面板。</GCF_Setting_EnableDebugPanel_Desc>
   <GCF_Setting_OpenDebugPanel>打开调试面板</GCF_Setting_OpenDebugPanel>
@@ -168,4 +170,18 @@
   <GCF_AquaticWorldFail_InvalidDestination>纯水栖单位或水面舰船无法前往内陆旱地（需选择海洋、湖泊、海岸或可通航河段）。</GCF_AquaticWorldFail_InvalidDestination>
   <GCF_AquaticWorldFail_NoWaterRoute>当前位置与目标之间不存在连通的水域或海岸航线。</GCF_AquaticWorldFail_NoWaterRoute>
   <GCF_AquaticFail_NoWaterOnMap>当前地图没有可供纯水栖单位/舰船进入或驻留的合格水域。</GCF_AquaticFail_NoWaterOnMap>
+  <GCF_Stat_GiantBodyScaleFactor>巨型体魄（{0} 格）</GCF_Stat_GiantBodyScaleFactor>
+  <GCF_Tab_Provisions>补给</GCF_Tab_Provisions>
+  <GCF_Provisions_LoadBtn>装载...</GCF_Provisions_LoadBtn>
+  <GCF_Provisions_DropAllBtn>全部卸货</GCF_Provisions_DropAllBtn>
+  <GCF_Provisions_SectionCrewPolicies>乘员饮食与用药</GCF_Provisions_SectionCrewPolicies>
+  <GCF_Provisions_SectionCargo>库存</GCF_Provisions_SectionCargo>
+  <GCF_Provisions_ConsumeBtn>食用</GCF_Provisions_ConsumeBtn>
+  <GCF_Provisions_CannotConsume>无法食用</GCF_Provisions_CannotConsume>
+  <GCF_Provisions_CannotConsumeTeetotaler>绝对戒瘾者</GCF_Provisions_CannotConsumeTeetotaler>
+  <GCF_Provisions_ConfirmAbandon>确定丢弃 {0} 吗？</GCF_Provisions_ConfirmAbandon>
+  <GCF_Provisions_TooHeavy>超出载重上限。</GCF_Provisions_TooHeavy>
+  <GCF_FloatMenu_LoadIntoGiantCount>将 {0} 装入 {1}（{2}）</GCF_FloatMenu_LoadIntoGiantCount>
+  <GCF_FloatMenu_LoadIntoGiantSlider>将 {0} 装入 {1}...</GCF_FloatMenu_LoadIntoGiantSlider>
+  <GCF_FloatMenu_LoadIntoGiantDisabled>无法将 {0} 装入 {1}：{2}</GCF_FloatMenu_LoadIntoGiantDisabled>
 </LanguageData>

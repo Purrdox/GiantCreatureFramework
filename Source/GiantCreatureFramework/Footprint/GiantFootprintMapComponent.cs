@@ -3770,7 +3770,9 @@ namespace GiantCreatureFramework
                             && GiantFastLookup.TryGetRig(other) == null
                             && (other.pather == null || !other.pather.Moving))
                         {
-                            if (!isCoreSolid && ShouldDeferCanopyPushDuringMeleeStrike(comp, other))
+                            if (!isCoreSolid
+                                && (ShouldDeferCanopyPushDuringMeleeStrike(comp, other)
+                                    || GiantCombatMechanicsUtility.IsActivelyTendingGiant(other, giant)))
                             {
                                 continue;
                             }

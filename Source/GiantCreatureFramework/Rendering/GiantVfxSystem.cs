@@ -147,14 +147,43 @@ namespace GiantCreatureFramework
         private static int lastDualWhipExplosionPawnId = -1;
         private static int lastDualWhipExplosionTick = -99999;
 
+        public static bool GlobalEnableCameraShake
+        {
+            get => GiantCreatureFrameworkMod.Settings != null && GiantCreatureFrameworkMod.Settings.enableCameraShake;
+            set
+            {
+                if (GiantCreatureFrameworkMod.Settings != null)
+                {
+                    GiantCreatureFrameworkMod.Settings.enableCameraShake = value;
+                }
+            }
+        }
+
+        public static bool IsCameraShakeEnabled => GlobalEnableCameraShake;
+
         public static int TotalTriggeredVfxCount { get; private set; }
         public static int TotalTriggeredAnimEventsCount { get; private set; }
+        public static int TotalTriggeredCameraShakeCount { get; private set; }
         public static int ActiveProceduralVfxCount => ActiveLayers.Count;
+
+        public static void TryDoCameraShake(Map map, float magnitude)
+        {
+            if (!IsCameraShakeEnabled || magnitude <= 0.001f)
+            {
+                return;
+            }
+            TotalTriggeredCameraShakeCount++;
+            if (map != null && map == Find.CurrentMap)
+            {
+                Find.CameraDriver?.shaker?.DoShake(magnitude);
+            }
+        }
 
         public static void ResetCountersForTesting()
         {
             TotalTriggeredVfxCount = 0;
             TotalTriggeredAnimEventsCount = 0;
+            TotalTriggeredCameraShakeCount = 0;
             lastDualWhipExplosionPawnId = -1;
             lastDualWhipExplosionTick = -99999;
         }
@@ -1077,10 +1106,7 @@ namespace GiantCreatureFramework
             SpawnShockRing(map, landPos, startRadius: 0.55f, endRadius: 3.15f * safeScale, color: windRingColor, durationTicks: 24, baseWidth: 0.48f * safeScale);
             SpawnVolumetricSmokeCluster(map, landPos, radius: 2.65f * safeScale, durationTicks: 36, smokeDark: smokeDark, smokeHighlight: smokeHighlight, alpha: 0.30f, atomizedMist: true);
 
-            if (cameraShake > 0f && map == Find.CurrentMap)
-            {
-                Find.CameraDriver?.shaker?.DoShake(cameraShake);
-            }
+            TryDoCameraShake(map, cameraShake);
         }
 
         public static void DrawFlightGroundShadow(Vector3 groundPos, float headingDeg, float scale, float alpha = 0.88f)
@@ -1771,10 +1797,7 @@ namespace GiantCreatureFramework
                     break;
             }
 
-            if (map == Find.CurrentMap)
-            {
-                Find.CameraDriver?.shaker?.DoShake(0.16f * scale);
-            }
+            TryDoCameraShake(map, 0.16f * scale);
         }
 
         /// <summary>
@@ -1851,9 +1874,9 @@ namespace GiantCreatureFramework
                     break;
             }
 
-            if (!isSecondaryBounce && Find.CurrentMap == map)
+            if (!isSecondaryBounce)
             {
-                Find.CameraDriver?.shaker?.DoShake(Mathf.Clamp(0.08f * s, 0.05f, 0.18f));
+                TryDoCameraShake(map, Mathf.Clamp(0.08f * s, 0.05f, 0.18f));
             }
         }
 
@@ -2109,10 +2132,7 @@ namespace GiantCreatureFramework
                 {
                     FleckMaker.WaterSplash(worldPos, map, 1.55f * safeScale, 2.0f);
                 }
-                if (cameraShake > 0.001f && map == Find.CurrentMap)
-                {
-                    Find.CameraDriver?.shaker?.DoShake(cameraShake * 0.5f);
-                }
+                TryDoCameraShake(map, cameraShake * 0.5f);
                 return;
             }
 
@@ -2142,10 +2162,7 @@ namespace GiantCreatureFramework
                     atomizedMist: true);
             }
 
-            if (cameraShake > 0.001f && map == Find.CurrentMap)
-            {
-                Find.CameraDriver?.shaker?.DoShake(cameraShake);
-            }
+            TryDoCameraShake(map, cameraShake);
         }
 
         public static void SpawnDeathCollapseVfx(Pawn giant, CompGiantRig comp)
@@ -2221,10 +2238,7 @@ namespace GiantCreatureFramework
                 }
             }
 
-            if (map == Find.CurrentMap)
-            {
-                Find.CameraDriver?.shaker?.DoShake(0.32f);
-            }
+            TryDoCameraShake(map, 0.32f);
         }
 
         public static void TriggerAnimEvent(
@@ -2256,9 +2270,9 @@ namespace GiantCreatureFramework
                 evt.soundDef.PlayOneShot(new TargetInfo(cell, map));
             }
 
-            if (evt.cameraShake > 0.001f && map == Find.CurrentMap)
+            if (evt.vfxPreset != GiantAnimVfxPreset.FootstepDust)
             {
-                Find.CameraDriver?.shaker?.DoShake(evt.cameraShake);
+                TryDoCameraShake(map, evt.cameraShake);
             }
 
             bool isProtoss = IsProtossCarrierOrInterceptor(giant);
