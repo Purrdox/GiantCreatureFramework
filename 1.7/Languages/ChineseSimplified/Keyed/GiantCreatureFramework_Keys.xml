@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>在地图上显示巨型单位的贴图受击体积格轮廓（绿色）。</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>显示骨骼</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>在地图上显示巨型单位的骨骼关节枢轴、父子连线与挂点朝向。</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_DrawMeleeContacts>显示近战贴图判定</GCF_Setting_DrawMeleeContacts>
+  <GCF_Setting_DrawMeleeContacts_Desc>在地图上显示巨型单位近战部位的边缘轮廓（白：待机 / 黄：蓄力 / 红：挥击）、挥砍轨迹、目标受击范围，以及命中（绿）与闪避（青）标记。</GCF_Setting_DrawMeleeContacts_Desc>
   <GCF_Setting_EnableCameraShake>启用巨兽镜头摇晃</GCF_Setting_EnableCameraShake>
   <GCF_Setting_EnableCameraShake_Desc>开启后，巨型单位行走脚步、降落触地、技能冲击、部位断离与死亡倒塌时触发镜头震动（默认关闭）。</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>启用调试面板</GCF_Setting_EnableDebugPanel>
@@ -58,7 +60,7 @@
   <GCF_CarrierRebuildingInterceptor>机库制造中：{0}%</GCF_CarrierRebuildingInterceptor>
   <GCF_CarrierCatapultOverdriveActive>引力弹射超频：{0} 秒</GCF_CarrierCatapultOverdriveActive>
   <GCF_Gizmo_RecallInterceptors_Label>召回拦截机（{0}）</GCF_Gizmo_RecallInterceptors_Label>
-  <GCF_Gizmo_RecallInterceptors_Desc>立即命令全部在航神族拦截机脱离攻击航线，返航进入航母机库归舱修复并补充等离子护盾。</GCF_Gizmo_RecallInterceptors_Desc>
+  <GCF_Gizmo_RecallInterceptors_Desc>立即命令全部在航拦截机脱离攻击航线，返航进入航母机库归舱修复并补充等离子护盾。</GCF_Gizmo_RecallInterceptors_Desc>
   <GCF_Gizmo_RecallDisabledNoneAirborne>当前没有在航拦截机。</GCF_Gizmo_RecallDisabledNoneAirborne>
   <GCF_Gizmo_AutoLaunch_Label>自动放飞迎敌</GCF_Gizmo_AutoLaunch_Label>
   <GCF_Gizmo_AutoLaunch_Desc>开启后，航母在交战范围内发现敌对目标时将自动弹射放飞舱内拦截机出击；关闭后保持舱内待命，仅响应手动指令。</GCF_Gizmo_AutoLaunch_Desc>
@@ -154,7 +156,29 @@
   <GCF_WorldDeparture_ConfirmCloseMap>当前处于非殖民地地图，{0} 是此处最后一个己方单位。离开后将关闭该地图并放弃遗留物品，确定离开吗？</GCF_WorldDeparture_ConfirmCloseMap>
   <GCF_WorldDeparture_ConfirmDestroySite>当前处于非殖民地据点“{1}”，{0} 是此处最后一个己方单位。离开后将关闭地图并移除该世界据点（遗留物品也会丢失），确定离开吗？</GCF_WorldDeparture_ConfirmDestroySite>
   <GCF_Setting_LoadedGiantsHeader>当前已载入巨兽（{0}）</GCF_Setting_LoadedGiantsHeader>
+  <GCF_Setting_LoadedGiantsClickHint>左键点击列表中的巨兽条目，可单独自定义其各项属性倍率。</GCF_Setting_LoadedGiantsClickHint>
+  <GCF_Setting_LoadedGiantsRowTip>左键点击调整「{0}」的属性倍率</GCF_Setting_LoadedGiantsRowTip>
   <GCF_Setting_LoadedGiantsEmpty>暂无已载入巨兽</GCF_Setting_LoadedGiantsEmpty>
+  <GCF_StatOverride_ModifiedBadge>[已自定义]</GCF_StatOverride_ModifiedBadge>
+  <GCF_StatOverride_WindowTitle>{0} · 属性倍率调整</GCF_StatOverride_WindowTitle>
+  <GCF_StatOverride_LiveSummary>血量缩放: {0} → {1}   |   移速: {2}   |   三项护甲(利/钝/热): {3}</GCF_StatOverride_LiveSummary>
+  <GCF_StatOverride_HealthScale>部位血量倍率</GCF_StatOverride_HealthScale>
+  <GCF_StatOverride_HealthScale_Desc>按比例调整该巨兽全身各部位的生命值上限（已受伤单位会同步按比例换算伤势，保持当前生命值比例）。</GCF_StatOverride_HealthScale_Desc>
+  <GCF_StatOverride_MeleeDamage>近战伤害倍率</GCF_StatOverride_MeleeDamage>
+  <GCF_StatOverride_MeleeDamage_Desc>按比例调整该巨兽所有部位近战攻击、践踏碾压及近战冲击技能的伤害。</GCF_StatOverride_MeleeDamage_Desc>
+  <GCF_StatOverride_RangedDamage>远程与技能伤害倍率</GCF_StatOverride_RangedDamage>
+  <GCF_StatOverride_RangedDamage_Desc>按比例调整该巨兽所有远程武器、吐息、爆炸技能与子机攻击的伤害。</GCF_StatOverride_RangedDamage_Desc>
+  <GCF_StatOverride_Cooldown>攻击冷却与前摇倍率</GCF_StatOverride_Cooldown>
+  <GCF_StatOverride_Cooldown_Desc>按比例调整该巨兽所有部位武器的蓄力前摇与攻击冷却间隔（小于 1.00 为加快攻速，大于 1.00 为延长间隔）。</GCF_StatOverride_Cooldown_Desc>
+  <GCF_StatOverride_Armor>三项护甲倍率</GCF_StatOverride_Armor>
+  <GCF_StatOverride_Armor_Desc>同时调整该巨兽的利器、钝器与热能护甲值（最高不超过 200% 护甲上限）。</GCF_StatOverride_Armor_Desc>
+  <GCF_StatOverride_MoveSpeed>移动速度倍率</GCF_StatOverride_MoveSpeed>
+  <GCF_StatOverride_MoveSpeed_Desc>按比例调整该巨兽的地面移动速度与飞行巡航速度。</GCF_StatOverride_MoveSpeed_Desc>
+  <GCF_StatOverride_CombatPower>袭击点数倍率</GCF_StatOverride_CombatPower>
+  <GCF_StatOverride_CombatPower_Desc>按比例调整该巨兽在敌对袭击生成中的点数权重（调低则更容易刷出，调高则更稀有）。</GCF_StatOverride_CombatPower_Desc>
+  <GCF_StatOverride_ResetSingleBtn>恢复默认 (1.00x)</GCF_StatOverride_ResetSingleBtn>
+  <GCF_StatOverride_ResetAllBtn>恢复全部巨兽默认倍率</GCF_StatOverride_ResetAllBtn>
+  <GCF_StatOverride_ConfirmBtn>确定</GCF_StatOverride_ConfirmBtn>
   <GCF_GiantSource_BuiltIn>内置</GCF_GiantSource_BuiltIn>
   <GCF_GiantSource_Custom>自定义</GCF_GiantSource_Custom>
   <GCF_GiantSource_ExternalMod>{0}</GCF_GiantSource_ExternalMod>

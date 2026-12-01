@@ -956,6 +956,78 @@ namespace GiantCreatureFramework
             }
         }
 
+        /// <summary>
+        /// Applies the already-solved steering offsets (look chains, sagittal coupling, axial lag, and yaw bank)
+        /// onto a scratch local-pose buffer without advancing smoothing clocks or mutating runtime state.
+        /// </summary>
+        public void ApplyCurrentOffsetsReadOnly(
+            GiantRigDef targetRig,
+            Span<BoneLocalPose> localPoses,
+            ReadOnlySpan<bool> missingMask)
+        {
+            if (targetRig == null || !HasAnySteeringParts)
+            {
+                return;
+            }
+
+            BoneNodeDef[] nodes = targetRig.SortedNodes;
+            int nodeCount = nodes.Length;
+            if (localPoses.Length < nodeCount)
+            {
+                return;
+            }
+
+            for (int c = 0; c < lookStates.Count; c++)
+            {
+                LookChainRuntimeState st = lookStates[c];
+                int[] boneIndices = st.Def.resolvedBoneIndices;
+                float[] weights = st.Def.normalizedWeights;
+                if (boneIndices == null || st.CurrentBoneOffsetsDeg == null)
+                {
+                    continue;
+                }
+                int m = Mathf.Min(boneIndices.Length, st.CurrentBoneOffsetsDeg.Length);
+                for (int k = 0; k < m; k++)
+                {
+                    int bIdx = boneIndices[k];
+                    if ((uint)bIdx >= (uint)nodeCount || !IsBoneChainIntact(nodes, bIdx, missingMask))
+                    {
+                        continue;
+                    }
+                    float off = st.CurrentBoneOffsetsDeg[k];
+                    if (Mathf.Abs(off) > 1e-4f)
+                    {
+                        localPoses[bIdx].angle += off;
+                    }
+                    if (Mathf.Abs(st.CurrentSagittalCouplingDeg) > 1e-3f)
+                    {
+                        float w = weights != null && k < weights.Length ? weights[k] : 1f / Mathf.Max(1, m);
+                        localPoses[bIdx].sagittalPitch += st.CurrentSagittalCouplingDeg * w;
+                    }
+                }
+            }
+
+            for (int i = 0; i < lagStates.Count; i++)
+            {
+                LagBoneRuntimeState st = lagStates[i];
+                int bIdx = st.Def.resolvedBoneIndex;
+                if ((uint)bIdx < (uint)nodeCount && st.Initialized && IsBoneChainIntact(nodes, bIdx, missingMask) && Mathf.Abs(st.CurrentBendDeg) > 1e-4f)
+                {
+                    localPoses[bIdx].angle += st.CurrentBendDeg;
+                }
+            }
+
+            for (int i = 0; i < bankStates.Count; i++)
+            {
+                YawBankRuntimeState st = bankStates[i];
+                int bIdx = st.Def.resolvedBoneIndex;
+                if ((uint)bIdx < (uint)nodeCount && IsBoneChainIntact(nodes, bIdx, missingMask) && Mathf.Abs(st.CurrentAngleDeg) > 1e-4f)
+                {
+                    localPoses[bIdx].angle += st.CurrentAngleDeg;
+                }
+            }
+        }
+
         private static float ComputeRestOffsetFromRoot(BoneNodeDef[] nodes, int distalIdx)
         {
             float sum = 0f;

@@ -707,6 +707,7 @@ namespace GiantCreatureFramework
         public static bool GlobalDebugDrawHitCells = false;
         public static bool GlobalDebugDrawFootprints = false;
         public static bool GlobalDebugDrawSkeleton = false;
+        public static bool GlobalDebugDrawMeleeContacts = false;
 
         public IReadOnlyList<CompGiantRig> ActiveGiants => giantsList;
         public IReadOnlyList<CompGiantRig> ActiveCorpseGiants => corpseGiantsList;
@@ -3785,11 +3786,12 @@ namespace GiantCreatureFramework
 
         private static bool ShouldDeferCanopyPushDuringMeleeStrike(CompGiantRig giantComp, Pawn other)
         {
-            if (giantComp == null || other == null || giantComp.IsActivelyLocomoting)
+            if (giantComp == null || other == null)
             {
                 return false;
             }
-            if (giantComp.AnimState == GiantAnimState.AttackOnce
+            if (!giantComp.IsActivelyLocomoting
+                && giantComp.AnimState == GiantAnimState.AttackOnce
                 && giantComp.Pawn != null
                 && other.Position.DistanceToSquared(giantComp.Pawn.Position) <= 144)
             {
@@ -4046,6 +4048,7 @@ namespace GiantCreatureFramework
             bool globalCol = GlobalDebugDrawCollisionCells || settings.drawCollisionCells || GlobalDebugDrawFootprints;
             bool globalHit = GlobalDebugDrawHitCells || settings.drawHitCells || GlobalDebugDrawFootprints;
             bool globalSkel = GlobalDebugDrawSkeleton || settings.drawSkeleton;
+            bool globalMelee = GlobalDebugDrawMeleeContacts || settings.DrawMeleeContacts;
 
             for (int i = 0; i < giantsList.Count; i++)
             {
@@ -4070,6 +4073,10 @@ namespace GiantCreatureFramework
                 if (globalSkel || comp.DebugDrawSkeleton)
                 {
                     comp.DrawSkeletonOverlay();
+                }
+                if (globalMelee || comp.DebugDrawMeleeContacts)
+                {
+                    comp.DrawMeleeContactDebugOverlay();
                 }
             }
         }

@@ -23,6 +23,8 @@ Active Hit Cells (Green+Red): {3}  |  Solid Collision Cells (Red): {4}</GCF_Insp
   <GCF_Setting_DrawHitCells_Desc>Draws alpha-mapped hit cell outlines (green) for giant units on the map.</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>Show Skeleton</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>Draws bone joint pivots, parent-child links, continuum curves, and emitter vectors on the map.</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_DrawMeleeContacts>Show Melee Contacts</GCF_Setting_DrawMeleeContacts>
+  <GCF_Setting_DrawMeleeContacts_Desc>Draws melee weapon part outlines (white idle, yellow warmup, red active strike), swing arcs, target hit discs, and green hit / cyan dodge markers on the map.</GCF_Setting_DrawMeleeContacts_Desc>
   <GCF_Setting_EnableCameraShake>Enable Giant Camera Shake</GCF_Setting_EnableCameraShake>
   <GCF_Setting_EnableCameraShake_Desc>Enables camera shake from giant unit footsteps, touchdowns, ability impacts, limb severing, and death collapse (default off).</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>Enable Debug Panel</GCF_Setting_EnableDebugPanel>
@@ -154,7 +156,29 @@ Active Hit Cells (Green+Red): {3}  |  Solid Collision Cells (Red): {4}</GCF_Insp
   <GCF_WorldDeparture_ConfirmCloseMap>{0} is the last player unit on this non-colony map. Leaving now will close the map and abandon anything left behind. Continue?</GCF_WorldDeparture_ConfirmCloseMap>
   <GCF_WorldDeparture_ConfirmDestroySite>{0} is the last player unit at "{1}". Leaving now will close the map and remove this world site (all items left behind will be lost). Continue?</GCF_WorldDeparture_ConfirmDestroySite>
   <GCF_Setting_LoadedGiantsHeader>Loaded Giant Creatures ({0})</GCF_Setting_LoadedGiantsHeader>
+  <GCF_Setting_LoadedGiantsClickHint>Left-click any giant entry to customize its stat multipliers individually.</GCF_Setting_LoadedGiantsClickHint>
+  <GCF_Setting_LoadedGiantsRowTip>Left-click to configure stat multipliers for {0}</GCF_Setting_LoadedGiantsRowTip>
   <GCF_Setting_LoadedGiantsEmpty>No giant creatures loaded</GCF_Setting_LoadedGiantsEmpty>
+  <GCF_StatOverride_ModifiedBadge>[Modified]</GCF_StatOverride_ModifiedBadge>
+  <GCF_StatOverride_WindowTitle>{0} - Stat Multipliers</GCF_StatOverride_WindowTitle>
+  <GCF_StatOverride_LiveSummary>Health Scale: {0} → {1}   |   Move Speed: {2}   |   Armor (Sharp/Blunt/Heat): {3}</GCF_StatOverride_LiveSummary>
+  <GCF_StatOverride_HealthScale>Part Health Multiplier</GCF_StatOverride_HealthScale>
+  <GCF_StatOverride_HealthScale_Desc>Scales max health across all body parts while preserving current health percentage on injured units.</GCF_StatOverride_HealthScale_Desc>
+  <GCF_StatOverride_MeleeDamage>Melee Damage Multiplier</GCF_StatOverride_MeleeDamage>
+  <GCF_StatOverride_MeleeDamage_Desc>Scales melee part attacks, step crush damage, and melee impact abilities.</GCF_StatOverride_MeleeDamage_Desc>
+  <GCF_StatOverride_RangedDamage>Ranged &amp; Ability Damage</GCF_StatOverride_RangedDamage>
+  <GCF_StatOverride_RangedDamage_Desc>Scales outgoing damage from ranged weapons, breath attacks, explosive abilities, and launched sub-units.</GCF_StatOverride_RangedDamage_Desc>
+  <GCF_StatOverride_Cooldown>Attack Cooldown Multiplier</GCF_StatOverride_Cooldown>
+  <GCF_StatOverride_Cooldown_Desc>Scales part weapon warmup and cooldown duration (below 1.00 attacks faster; above 1.00 attacks slower).</GCF_StatOverride_Cooldown_Desc>
+  <GCF_StatOverride_Armor>Armor Multiplier</GCF_StatOverride_Armor>
+  <GCF_StatOverride_Armor_Desc>Scales Sharp, Blunt, and Heat armor ratings (up to the 200% armor cap).</GCF_StatOverride_Armor_Desc>
+  <GCF_StatOverride_MoveSpeed>Move Speed Multiplier</GCF_StatOverride_MoveSpeed>
+  <GCF_StatOverride_MoveSpeed_Desc>Scales ground movement speed and aerial flight speed.</GCF_StatOverride_MoveSpeed_Desc>
+  <GCF_StatOverride_CombatPower>Combat Power Multiplier</GCF_StatOverride_CombatPower>
+  <GCF_StatOverride_CombatPower_Desc>Scales raid threat point cost (lower values spawn earlier or in larger numbers; higher values make it rarer).</GCF_StatOverride_CombatPower_Desc>
+  <GCF_StatOverride_ResetSingleBtn>Reset to Default (1.00x)</GCF_StatOverride_ResetSingleBtn>
+  <GCF_StatOverride_ResetAllBtn>Reset All Giant Stat Multipliers</GCF_StatOverride_ResetAllBtn>
+  <GCF_StatOverride_ConfirmBtn>Done</GCF_StatOverride_ConfirmBtn>
   <GCF_GiantSource_BuiltIn>Built-in</GCF_GiantSource_BuiltIn>
   <GCF_GiantSource_Custom>Custom</GCF_GiantSource_Custom>
   <GCF_GiantSource_ExternalMod>{0}</GCF_GiantSource_ExternalMod>

@@ -627,7 +627,7 @@ namespace GiantCreatureFramework
 
         private void TickBoardedCrewProvisionsIfDue()
         {
-            int nowTick = Find.TickManager?.TicksGame ?? -1;
+            int nowTick = Current.Game?.tickManager?.TicksGame ?? -1;
             if (nowTick >= 0)
             {
                 if (nowTick - lastProvisionCheckTick < GiantCrewProvisionsUtility.ProvisionCheckIntervalTicks)
@@ -1362,7 +1362,15 @@ namespace GiantCreatureFramework
                                 if (seatDef.violentEjectBluntDamage > 0.5f)
                                 {
                                     float safeDmg = Mathf.Min(seatDef.violentEjectBluntDamage, 10f);
-                                    occupant.TakeDamage(new DamageInfo(DamageDefOf.Blunt, safeDmg, 0f, -1f, host));
+                                    GiantStatOverrideManager.PushPartMeleeDamageScope();
+                                    try
+                                    {
+                                        occupant.TakeDamage(new DamageInfo(DamageDefOf.Blunt, safeDmg, 0f, -1f, host));
+                                    }
+                                    finally
+                                    {
+                                        GiantStatOverrideManager.PopPartMeleeDamageScope();
+                                    }
                                 }
                             }
                         }
@@ -1773,7 +1781,15 @@ namespace GiantCreatureFramework
                     float bleedDmg = totalDamageDealt * bleedFactor;
                     if (bleedDmg >= 1f)
                     {
-                        occ.TakeDamage(new DamageInfo(DamageDefOf.Blunt, Mathf.Min(bleedDmg, 14f), 0f, -1f, dinfo.Instigator));
+                        GiantStatOverrideManager.PushPartMeleeDamageScope();
+                        try
+                        {
+                            occ.TakeDamage(new DamageInfo(DamageDefOf.Blunt, Mathf.Min(bleedDmg, 14f), 0f, -1f, dinfo.Instigator));
+                        }
+                        finally
+                        {
+                            GiantStatOverrideManager.PopPartMeleeDamageScope();
+                        }
                         statsDirty = true;
                         if (occ.Dead || occ.Destroyed || !innerContainer.Contains(occ))
                         {

@@ -211,6 +211,7 @@ namespace GiantCreatureFramework
             ResetCameraSmoothing();
             GiantBossHealthBarHUD.ManualStepMode = false;
             GiantBossHealthBarHUD.IsDrawingArenaVersusHud = false;
+            GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts = GiantCreatureFrameworkMod.Settings.DrawMeleeContacts;
             GiantArenaVideoRecorder.ForceAbortForReset();
             HarmonyPatches_GiantArena.SetScreenshotModeActive(false);
             HarmonyPatches_GiantArena.EnsureUnpatched();
@@ -513,7 +514,8 @@ namespace GiantCreatureFramework
                 cfg.CinematicHudOnly,
                 cfg.EnableVersusHud,
                 cfg.HideDevToolbar,
-                disableDebugOverlays: cfg.CleanVideoMode);
+                disableDebugOverlays: cfg.CleanVideoMode,
+                debugDrawMeleeContacts: cfg.DebugDrawMeleeContacts);
 
             // Spawn Side A (West, facing East) and Side B (East, facing West)
             sideAPawns.Clear();
@@ -773,7 +775,8 @@ namespace GiantCreatureFramework
             bool? setCinematicHudOnly = null,
             bool? setEnableVersusHud = null,
             bool? setHideDevToolbar = null,
-            bool? disableDebugOverlays = null)
+            bool? disableDebugOverlays = null,
+            bool? debugDrawMeleeContacts = null)
         {
             if (setCleanVideoMode.HasValue)
             {
@@ -807,8 +810,19 @@ namespace GiantCreatureFramework
                 s.drawCollisionCells = false;
                 s.drawHitCells = false;
                 s.drawSkeleton = false;
+                s.DrawMeleeContacts = false;
                 s.ApplyToRuntime();
                 GiantCreatureFrameworkSettings.ClearActiveMapDebugStates();
+            }
+
+            if (debugDrawMeleeContacts.HasValue)
+            {
+                if (activeConfig != null) activeConfig.DebugDrawMeleeContacts = debugDrawMeleeContacts.Value;
+                GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts = debugDrawMeleeContacts.Value;
+            }
+            else if (activeConfig?.DebugDrawMeleeContacts == true)
+            {
+                GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts = true;
             }
 
             if (cleanVideoMode)
@@ -2550,6 +2564,13 @@ namespace GiantCreatureFramework
             snap.ActiveClip = rig?.ActiveClip?.defName ?? string.Empty;
             snap.CurJobDef = pawn.CurJobDef?.defName ?? string.Empty;
             snap.IsFlying = rig != null && rig.IsAirborneOrTakingOff;
+            if (rig?.PartCombat != null)
+            {
+                snap.MeleeSwings = rig.PartCombat.TotalMeleeSwingsStarted;
+                snap.MeleeSpriteContacts = rig.PartCombat.TotalMeleeSpriteContacts;
+                snap.MeleeHitsLanded = rig.PartCombat.TotalMeleeHitsLanded;
+                snap.MeleeTargetDodges = rig.PartCombat.TotalMeleeTargetDodges;
+            }
 
             if (pawn.health?.hediffSet?.GetMissingPartsCommonAncestors() is List<Hediff_MissingPart> missing)
             {

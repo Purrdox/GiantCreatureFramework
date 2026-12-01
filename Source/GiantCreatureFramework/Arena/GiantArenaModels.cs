@@ -87,6 +87,7 @@ namespace GiantCreatureFramework
         public bool HideDevToolbar { get; set; } = true;
         public bool BoardCrewForVehicles { get; set; } = false;
         public float CameraRootSize { get; set; } = 0f;
+        public bool DebugDrawMeleeContacts { get; set; } = false;
 
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -123,7 +124,8 @@ namespace GiantCreatureFramework
                 EnableVersusHud = EnableVersusHud,
                 HideDevToolbar = HideDevToolbar,
                 BoardCrewForVehicles = BoardCrewForVehicles,
-                CameraRootSize = CameraRootSize
+                CameraRootSize = CameraRootSize,
+                DebugDrawMeleeContacts = DebugDrawMeleeContacts
             };
         }
 
@@ -372,6 +374,10 @@ namespace GiantCreatureFramework
         public bool IsFlying { get; set; }
         public int MissingPartCount { get; set; }
         public List<string> MissingParts { get; set; } = new List<string>();
+        public int MeleeSwings { get; set; }
+        public int MeleeSpriteContacts { get; set; }
+        public int MeleeHitsLanded { get; set; }
+        public int MeleeTargetDodges { get; set; }
 
         public static string SanitizeLabel(string rawLabel)
         {

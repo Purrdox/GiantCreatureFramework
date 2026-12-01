@@ -6,6 +6,7 @@ using HarmonyLib;
 using RimWorld;
 using UnityEngine;
 using Verse;
+using Verse.Sound;
 
 namespace GiantCreatureFramework
 {
@@ -17,19 +18,126 @@ namespace GiantCreatureFramework
         public bool enableCameraShake = false;
         public bool enableDebugPanel = false;
         public bool enableAuthoringTerminal = false;
+        private bool drawMeleeContacts = false;
+        private Dictionary<string, GiantStatOverrideEntry> giantStatOverrides =
+            new Dictionary<string, GiantStatOverrideEntry>(StringComparer.Ordinal);
+        private List<string> scribeOverrideKeys;
+        private List<GiantStatOverrideEntry> scribeOverrideValues;
+
+        public bool DrawMeleeContacts
+        {
+            get => drawMeleeContacts;
+            set => drawMeleeContacts = value;
+        }
+
+        public bool HasAnyStatOverrides
+        {
+            get
+            {
+                if (giantStatOverrides == null || giantStatOverrides.Count == 0)
+                {
+                    return false;
+                }
+                foreach (var kv in giantStatOverrides)
+                {
+                    if (kv.Value != null && !kv.Value.IsDefault)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public bool TryGetStatOverride(string defName, out GiantStatOverrideEntry entry)
+        {
+            entry = null;
+            return giantStatOverrides != null
+                && !string.IsNullOrEmpty(defName)
+                && giantStatOverrides.TryGetValue(defName, out entry)
+                && entry != null;
+        }
+
+        public GiantStatOverrideEntry GetOrCreateStatOverride(string defName)
+        {
+            if (string.IsNullOrEmpty(defName))
+            {
+                return new GiantStatOverrideEntry();
+            }
+            giantStatOverrides ??= new Dictionary<string, GiantStatOverrideEntry>(StringComparer.Ordinal);
+            if (!giantStatOverrides.TryGetValue(defName, out GiantStatOverrideEntry entry) || entry == null)
+            {
+                entry = new GiantStatOverrideEntry();
+                giantStatOverrides[defName] = entry;
+            }
+            return entry;
+        }
+
+        public void RemoveStatOverride(string defName)
+        {
+            if (giantStatOverrides != null && !string.IsNullOrEmpty(defName))
+            {
+                giantStatOverrides.Remove(defName);
+            }
+        }
+
+        public void ResetAllStatOverrides()
+        {
+            giantStatOverrides?.Clear();
+            GiantStatOverrideManager.ApplyAllFromSettings(this);
+        }
+
+        private void PruneDefaultStatOverrides()
+        {
+            if (giantStatOverrides == null || giantStatOverrides.Count == 0)
+            {
+                return;
+            }
+            List<string> removeKeys = null;
+            foreach (var kv in giantStatOverrides)
+            {
+                if (string.IsNullOrEmpty(kv.Key) || kv.Value == null || kv.Value.IsDefault)
+                {
+                    removeKeys ??= new List<string>(4);
+                    removeKeys.Add(kv.Key);
+                }
+            }
+            if (removeKeys != null)
+            {
+                for (int i = 0; i < removeKeys.Count; i++)
+                {
+                    giantStatOverrides.Remove(removeKeys[i]);
+                }
+            }
+        }
 
         public override void ExposeData()
         {
             base.ExposeData();
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                PruneDefaultStatOverrides();
+            }
+
             Scribe_Values.Look(ref drawCollisionCells, "gcf_drawCollisionCells", defaultValue: false);
             Scribe_Values.Look(ref drawHitCells, "gcf_drawHitCells", defaultValue: false);
             Scribe_Values.Look(ref drawSkeleton, "gcf_drawSkeleton", defaultValue: false);
+            Scribe_Values.Look(ref drawMeleeContacts, "gcf_drawMeleeContacts", defaultValue: false);
             Scribe_Values.Look(ref enableCameraShake, "gcf_enableCameraShake", defaultValue: false);
             Scribe_Values.Look(ref enableDebugPanel, "gcf_enableDebugPanel", defaultValue: false);
             Scribe_Values.Look(ref enableAuthoringTerminal, "gcf_enableAuthoringTerminal", defaultValue: false);
+            Scribe_Collections.Look(
+                ref giantStatOverrides,
+                "gcf_giantStatOverrides",
+                LookMode.Value,
+                LookMode.Deep,
+                ref scribeOverrideKeys,
+                ref scribeOverrideValues);
 
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                giantStatOverrides ??= new Dictionary<string, GiantStatOverrideEntry>(StringComparer.Ordinal);
+                PruneDefaultStatOverrides();
                 ApplyToRuntime();
             }
         }
@@ -39,9 +147,11 @@ namespace GiantCreatureFramework
             drawCollisionCells = false;
             drawHitCells = false;
             drawSkeleton = false;
+            drawMeleeContacts = false;
             enableCameraShake = false;
             enableDebugPanel = false;
             enableAuthoringTerminal = false;
+            giantStatOverrides?.Clear();
             ApplyToRuntime();
             ClearActiveMapDebugStates();
         }
@@ -52,9 +162,11 @@ namespace GiantCreatureFramework
             GiantFootprintMapComponent.GlobalDebugDrawHitCells = drawHitCells;
             GiantFootprintMapComponent.GlobalDebugDrawFootprints = drawCollisionCells && drawHitCells;
             GiantFootprintMapComponent.GlobalDebugDrawSkeleton = drawSkeleton;
+            GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts = drawMeleeContacts;
             GiantVfxSystem.GlobalEnableCameraShake = enableCameraShake;
             GiantCreatureFrameworkMod.NotifyDebugPanelState(enableDebugPanel);
             GiantCreatureFrameworkMod.NotifyAuthoringTerminalState(enableAuthoringTerminal);
+            GiantStatOverrideManager.ApplyAllFromSettings(this);
         }
 
         public static void ClearActiveMapDebugStates()
@@ -82,6 +194,7 @@ namespace GiantCreatureFramework
                     }
                     comp.DebugDrawFootprint = false;
                     comp.DebugDrawSkeleton = false;
+                    comp.DebugDrawMeleeContacts = false;
                     comp.DebugDrawOnSelect = false;
                 }
             }
@@ -95,6 +208,7 @@ namespace GiantCreatureFramework
         private static GiantCreatureFrameworkSettings settings;
         private static bool? lastNotifiedDebugPanel;
         private static bool? lastNotifiedAuthoringTerminal;
+        public static GiantCreatureFrameworkMod Instance { get; private set; }
         public static GiantCreatureFrameworkSettings Settings => settings ??= new GiantCreatureFrameworkSettings();
         public static event Action<bool> DebugPanelChanged;
         public static event Action<bool> AuthoringTerminalChanged;
@@ -125,6 +239,7 @@ namespace GiantCreatureFramework
 
         public GiantCreatureFrameworkMod(ModContentPack content) : base(content)
         {
+            Instance = this;
             var harmony = new Harmony(HarmonyId);
             harmony.PatchAll(typeof(GiantCreatureFrameworkMod).Assembly);
             settings = GetSettings<GiantCreatureFrameworkSettings>();
@@ -156,12 +271,19 @@ namespace GiantCreatureFramework
             public readonly string DisplayName;
             public readonly string SourceLabel;
             public readonly GiantSourceKind SourceKind;
+            public readonly ThingDef RaceDef;
 
             public LoadedGiantEntry(string displayName, string sourceLabel, GiantSourceKind sourceKind)
+                : this(displayName, sourceLabel, sourceKind, null)
+            {
+            }
+
+            public LoadedGiantEntry(string displayName, string sourceLabel, GiantSourceKind sourceKind, ThingDef raceDef)
             {
                 DisplayName = displayName;
                 SourceLabel = sourceLabel;
                 SourceKind = sourceKind;
+                RaceDef = raceDef;
             }
         }
 
@@ -171,6 +293,13 @@ namespace GiantCreatureFramework
         public override void DoSettingsWindowContents(Rect inRect)
         {
             GiantCreatureFrameworkSettings s = Settings;
+            bool prevCol = s.drawCollisionCells;
+            bool prevHit = s.drawHitCells;
+            bool prevSkel = s.drawSkeleton;
+            bool prevMelee = s.DrawMeleeContacts;
+            bool prevShake = s.enableCameraShake;
+            bool prevPanel = s.enableDebugPanel;
+            bool prevTerm = s.enableAuthoringTerminal;
 
             float viewHeight = Mathf.Max(inRect.height - 4f, lastSettingsContentHeight);
             Rect viewRect = new Rect(0f, 0f, inRect.width - 20f, viewHeight);
@@ -194,6 +323,12 @@ namespace GiantCreatureFramework
                 "GCF_Setting_DrawSkeleton".Translate(),
                 ref s.drawSkeleton,
                 "GCF_Setting_DrawSkeleton_Desc".Translate());
+            bool drawMelee = s.DrawMeleeContacts;
+            listing.CheckboxLabeled(
+                "GCF_Setting_DrawMeleeContacts".Translate(),
+                ref drawMelee,
+                "GCF_Setting_DrawMeleeContacts_Desc".Translate());
+            s.DrawMeleeContacts = drawMelee;
             listing.CheckboxLabeled(
                 "GCF_Setting_EnableCameraShake".Translate(),
                 ref s.enableCameraShake,
@@ -220,7 +355,16 @@ namespace GiantCreatureFramework
 
             DrawLoadedGiantsSection(listing);
 
-            s.ApplyToRuntime();
+            if (s.drawCollisionCells != prevCol ||
+                s.drawHitCells != prevHit ||
+                s.drawSkeleton != prevSkel ||
+                s.DrawMeleeContacts != prevMelee ||
+                s.enableCameraShake != prevShake ||
+                s.enableDebugPanel != prevPanel ||
+                s.enableAuthoringTerminal != prevTerm)
+            {
+                s.ApplyToRuntime();
+            }
             if (listing.CurHeight > 100f)
             {
                 lastSettingsContentHeight = listing.CurHeight + 16f;
@@ -239,8 +383,16 @@ namespace GiantCreatureFramework
             }
 
             List<LoadedGiantEntry> entries = cachedLoadedGiants;
+            GiantCreatureFrameworkSettings s = Settings;
             listing.Gap(8f);
             listing.Label("GCF_Setting_LoadedGiantsHeader".Translate(entries.Count));
+            GameFont prevHeaderFont = Text.Font;
+            Color prevHeaderColor = GUI.color;
+            Text.Font = GameFont.Tiny;
+            GUI.color = new Color(0.72f, 0.76f, 0.82f);
+            listing.Label("GCF_Setting_LoadedGiantsClickHint".Translate());
+            Text.Font = prevHeaderFont;
+            GUI.color = prevHeaderColor;
 
             const float boxHeight = 180f;
             const float rowHeight = 24f;
@@ -251,6 +403,8 @@ namespace GiantCreatureFramework
             float contentHeight = Mathf.Max(innerBox.height, entries.Count * rowHeight);
             bool hasVerticalScrollbar = contentHeight > innerBox.height + 0.5f;
             Rect scrollView = new Rect(0f, 0f, innerBox.width - (hasVerticalScrollbar ? 16f : 0f), contentHeight);
+
+            LoadedGiantEntry? clickedEntry = null;
 
             Widgets.BeginScrollView(innerBox, ref loadedGiantsScrollPos, scrollView);
             bool prevWordWrap = Text.WordWrap;
@@ -267,8 +421,10 @@ namespace GiantCreatureFramework
                 else
                 {
                     Text.WordWrap = false;
+                    string modBadge = TranslateSafe("GCF_StatOverride_ModifiedBadge", "[已自定义]");
                     for (int i = 0; i < entries.Count; i++)
                     {
+                        LoadedGiantEntry item = entries[i];
                         Rect rowRect = new Rect(0f, i * rowHeight, scrollView.width, rowHeight);
                         if (i % 2 == 1)
                         {
@@ -277,16 +433,22 @@ namespace GiantCreatureFramework
                         if (Mouse.IsOver(rowRect))
                         {
                             Widgets.DrawHighlight(rowRect);
+                            if (item.RaceDef != null)
+                            {
+                                TooltipHandler.TipRegion(rowRect, "GCF_Setting_LoadedGiantsRowTip".Translate(item.DisplayName));
+                            }
                         }
 
-                        LoadedGiantEntry item = entries[i];
-                        float splitX = Mathf.Floor(rowRect.width * 0.60f);
+                        bool isModified = item.RaceDef != null &&
+                            GiantStatOverrideManager.HasNonDefaultOverride(s, item.RaceDef.defName);
+
+                        float splitX = Mathf.Floor(rowRect.width * 0.62f);
                         Rect leftRect = new Rect(rowRect.x + 8f, rowRect.y, splitX - 12f, rowHeight);
                         Rect rightRect = new Rect(rowRect.x + splitX, rowRect.y, rowRect.width - splitX - 8f, rowHeight);
 
-                        GUI.color = Color.white;
+                        GUI.color = isModified ? new Color(1.0f, 0.88f, 0.45f) : Color.white;
                         Text.Anchor = TextAnchor.MiddleLeft;
-                        Widgets.Label(leftRect, item.DisplayName);
+                        Widgets.Label(leftRect, isModified ? (item.DisplayName + "  " + modBadge) : item.DisplayName);
 
                         GUI.color = item.SourceKind switch
                         {
@@ -296,6 +458,11 @@ namespace GiantCreatureFramework
                         };
                         Text.Anchor = TextAnchor.MiddleRight;
                         Widgets.Label(rightRect, item.SourceLabel);
+
+                        if (item.RaceDef != null && Widgets.ButtonInvisible(rowRect))
+                        {
+                            clickedEntry = item;
+                        }
                     }
                 }
             }
@@ -307,7 +474,24 @@ namespace GiantCreatureFramework
             }
             Widgets.EndScrollView();
 
+            if (clickedEntry.HasValue && clickedEntry.Value.RaceDef != null)
+            {
+                LoadedGiantEntry ce = clickedEntry.Value;
+                SoundDefOf.Tick_High.PlayOneShotOnCamera();
+                Find.WindowStack?.Add(new Dialog_GiantStatOverride(ce.RaceDef, ce.DisplayName, ce.SourceLabel));
+            }
+
             listing.Gap(6f);
+            if (s.HasAnyStatOverrides)
+            {
+                if (listing.ButtonText("GCF_StatOverride_ResetAllBtn".Translate()))
+                {
+                    s.ResetAllStatOverrides();
+                    WriteSettings();
+                    SoundDefOf.Checkbox_TurnedOff.PlayOneShotOnCamera();
+                }
+                listing.Gap(4f);
+            }
             if (listing.ButtonText("GCF_Setting_OpenCreaturesFolder".Translate()))
             {
                 OpenCreaturesFolder();
@@ -348,7 +532,7 @@ namespace GiantCreatureFramework
 
                 (GiantSourceKind sourceKind, string sourceLabel) = ResolveGiantSource(def, selfContent);
                 string displayName = ResolveCreatureDisplayName(def);
-                result.Add(new LoadedGiantEntry(displayName, sourceLabel, sourceKind));
+                result.Add(new LoadedGiantEntry(displayName, sourceLabel, sourceKind, def));
             }
 
             result.Sort(static (a, b) =>
@@ -1071,6 +1255,7 @@ namespace GiantCreatureFramework
                 }
             }
 
+            GiantStatOverrideManager.ApplyAllFromSettings(GiantCreatureFrameworkMod.Settings);
             Log.Message($"[GiantCreatureFramework] Initialized {rigCount} GiantRigDef(s) and precomputed {maskCount} 512x512 alpha mask(s).");
         }
 

@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>マップ上の巨大ユニットのアルファマップ ヒットセル輪郭 (緑) を描画する。</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>骨格を表示</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>マップ上にボーン関節ピボット・親子リンク・連続曲線・エミッタ方向ベクトルを描画する。</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_DrawMeleeContacts>近接接触判定を表示</GCF_Setting_DrawMeleeContacts>
+  <GCF_Setting_DrawMeleeContacts_Desc>巨獣の近接武器パーツの輪郭 (待機:白 / 予備動作:黄 / 判定中:赤)、スイング軌跡、目標の接触範囲、および命中 (緑) / 回避 (水色) マーカーを描画する。</GCF_Setting_DrawMeleeContacts_Desc>
   <GCF_Setting_EnableCameraShake>巨獣カメラ揺れを有効化</GCF_Setting_EnableCameraShake>
   <GCF_Setting_EnableCameraShake_Desc>有効時、巨大ユニットの足音・着陸・スキル衝撃・部位切断・死亡倒壊時にカメラ揺れが発生する (既定でオフ)。</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>デバッグパネルを有効化</GCF_Setting_EnableDebugPanel>
@@ -154,7 +156,29 @@
   <GCF_WorldDeparture_ConfirmCloseMap>{0} はこの非コロニーマップに残る最後の味方ユニットです。離脱するとマップが閉じられ、残されたアイテムは放棄されます。続行しますか？</GCF_WorldDeparture_ConfirmCloseMap>
   <GCF_WorldDeparture_ConfirmDestroySite>{0} は「{1}」に残る最後の味方ユニットです。離脱するとマップが閉じられ、このワールド拠点は消滅します（残されたアイテムも失われます）。続行しますか？</GCF_WorldDeparture_ConfirmDestroySite>
   <GCF_Setting_LoadedGiantsHeader>ロード済み巨獣一覧（{0}）</GCF_Setting_LoadedGiantsHeader>
+  <GCF_Setting_LoadedGiantsClickHint>リスト内の巨獣を左クリックすると、個別にステータス倍率を調整できます。</GCF_Setting_LoadedGiantsClickHint>
+  <GCF_Setting_LoadedGiantsRowTip>左クリックで「{0}」のステータス倍率を調整</GCF_Setting_LoadedGiantsRowTip>
   <GCF_Setting_LoadedGiantsEmpty>ロード済みの巨獣はありません</GCF_Setting_LoadedGiantsEmpty>
+  <GCF_StatOverride_ModifiedBadge>[調整済]</GCF_StatOverride_ModifiedBadge>
+  <GCF_StatOverride_WindowTitle>{0} · ステータス倍率調整</GCF_StatOverride_WindowTitle>
+  <GCF_StatOverride_LiveSummary>体力倍率: {0} → {1}   |   移動速度: {2}   |   装甲(鋭/鈍/熱): {3}</GCF_StatOverride_LiveSummary>
+  <GCF_StatOverride_HealthScale>部位体力倍率</GCF_StatOverride_HealthScale>
+  <GCF_StatOverride_HealthScale_Desc>全身各部位の最大体力を調整します（負傷中の個体も現在の体力割合を保つよう同比率で換算されます）。</GCF_StatOverride_HealthScale_Desc>
+  <GCF_StatOverride_MeleeDamage>近接ダメージ倍率</GCF_StatOverride_MeleeDamage>
+  <GCF_StatOverride_MeleeDamage_Desc>全部位近接攻撃・踏み潰し・近接スキル衝撃のダメージを調整します。</GCF_StatOverride_MeleeDamage_Desc>
+  <GCF_StatOverride_RangedDamage>遠隔・スキルダメージ倍率</GCF_StatOverride_RangedDamage>
+  <GCF_StatOverride_RangedDamage_Desc>遠隔武装・ブレス・爆発スキル・艦載機のダメージを調整します。</GCF_StatOverride_RangedDamage_Desc>
+  <GCF_StatOverride_Cooldown>攻撃クールダウン倍率</GCF_StatOverride_Cooldown>
+  <GCF_StatOverride_Cooldown_Desc>部位武器の予備動作とクールダウン時間を調整します（1.00未満で高速化、1.00超で鈍化）。</GCF_StatOverride_Cooldown_Desc>
+  <GCF_StatOverride_Armor>三種装甲倍率</GCF_StatOverride_Armor>
+  <GCF_StatOverride_Armor_Desc>鋭利・鈍器・熱装甲値を同時に調整します（上限200%まで）。</GCF_StatOverride_Armor_Desc>
+  <GCF_StatOverride_MoveSpeed>移動速度倍率</GCF_StatOverride_MoveSpeed>
+  <GCF_StatOverride_MoveSpeed_Desc>地上移動速度および飛行巡航速度を調整します。</GCF_StatOverride_MoveSpeed_Desc>
+  <GCF_StatOverride_CombatPower>襲撃ポイント倍率</GCF_StatOverride_CombatPower>
+  <GCF_StatOverride_CombatPower_Desc>襲撃生成時のポイントコストを調整します（下げると出現しやすくなり、上げると希少になります）。</GCF_StatOverride_CombatPower_Desc>
+  <GCF_StatOverride_ResetSingleBtn>既定値に戻す (1.00x)</GCF_StatOverride_ResetSingleBtn>
+  <GCF_StatOverride_ResetAllBtn>全巨獣の倍率を既定値に戻す</GCF_StatOverride_ResetAllBtn>
+  <GCF_StatOverride_ConfirmBtn>確定</GCF_StatOverride_ConfirmBtn>
   <GCF_GiantSource_BuiltIn>内蔵</GCF_GiantSource_BuiltIn>
   <GCF_GiantSource_Custom>カスタム</GCF_GiantSource_Custom>
   <GCF_GiantSource_ExternalMod>{0}</GCF_GiantSource_ExternalMod>

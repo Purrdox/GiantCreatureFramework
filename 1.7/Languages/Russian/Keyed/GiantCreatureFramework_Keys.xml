@@ -23,6 +23,8 @@
   <GCF_Setting_DrawHitCells_Desc>Отображает на карте контуры клеток попаданий по альфа-карте (зелёные) гигантских юнитов.</GCF_Setting_DrawHitCells_Desc>
   <GCF_Setting_DrawSkeleton>Показывать скелет</GCF_Setting_DrawSkeleton>
   <GCF_Setting_DrawSkeleton_Desc>Отображает на карте шарниры костей, связи родитель-потомок, непрерывные кривые и векторы эмиттеров.</GCF_Setting_DrawSkeleton_Desc>
+  <GCF_Setting_DrawMeleeContacts>Показывать контакт ближнего боя</GCF_Setting_DrawMeleeContacts>
+  <GCF_Setting_DrawMeleeContacts_Desc>Отображает контуры оружия ближнего боя (белый — покой, жёлтый — замах, красный — активный удар), дугу взмаха, зоны поражения целей и маркеры попадания (зелёный) / уклонения (голубой).</GCF_Setting_DrawMeleeContacts_Desc>
   <GCF_Setting_EnableCameraShake>Включить тряску камеры от исполинов</GCF_Setting_EnableCameraShake>
   <GCF_Setting_EnableCameraShake_Desc>Включает тряску камеры при шагах, приземлении, ударах способностей, отсечении конечностей и гибели гигантских юнитов (по умолчанию выкл.).</GCF_Setting_EnableCameraShake_Desc>
   <GCF_Setting_EnableDebugPanel>Включить панель отладки</GCF_Setting_EnableDebugPanel>
@@ -154,7 +156,29 @@
   <GCF_WorldDeparture_ConfirmCloseMap>{0} — последний юнит игрока на этой карте вне колонии. Уход закроет карту и оставит все вещи на ней. Продолжить?</GCF_WorldDeparture_ConfirmCloseMap>
   <GCF_WorldDeparture_ConfirmDestroySite>{0} — последний юнит игрока в «{1}». Уход закроет карту и удалит этот объект с карты мира (оставленные вещи будут потеряны). Продолжить?</GCF_WorldDeparture_ConfirmDestroySite>
   <GCF_Setting_LoadedGiantsHeader>Загруженные исполины ({0})</GCF_Setting_LoadedGiantsHeader>
+  <GCF_Setting_LoadedGiantsClickHint>Нажмите ЛКМ по любому исполину в списке, чтобы индивидуально настроить множители его характеристик.</GCF_Setting_LoadedGiantsClickHint>
+  <GCF_Setting_LoadedGiantsRowTip>ЛКМ — настроить множители характеристик для «{0}»</GCF_Setting_LoadedGiantsRowTip>
   <GCF_Setting_LoadedGiantsEmpty>Нет загруженных исполинов</GCF_Setting_LoadedGiantsEmpty>
+  <GCF_StatOverride_ModifiedBadge>[Изменено]</GCF_StatOverride_ModifiedBadge>
+  <GCF_StatOverride_WindowTitle>{0} — Множители характеристик</GCF_StatOverride_WindowTitle>
+  <GCF_StatOverride_LiveSummary>Масштаб ОЗ: {0} → {1}   |   Скорость: {2}   |   Броня (остр./туп./тепл.): {3}</GCF_StatOverride_LiveSummary>
+  <GCF_StatOverride_HealthScale>Множитель здоровья частей</GCF_StatOverride_HealthScale>
+  <GCF_StatOverride_HealthScale_Desc>Масштабирует максимальный запас прочности всех частей тела с пропорциональным пересчётом текущих ранений и сохранением доли здоровья.</GCF_StatOverride_HealthScale_Desc>
+  <GCF_StatOverride_MeleeDamage>Множитель урона в ближнем бою</GCF_StatOverride_MeleeDamage>
+  <GCF_StatOverride_MeleeDamage_Desc>Масштабирует урон узлов ближнего боя, растаптывания и ударных способностей.</GCF_StatOverride_MeleeDamage_Desc>
+  <GCF_StatOverride_RangedDamage>Множитель дальнего и спос. урона</GCF_StatOverride_RangedDamage>
+  <GCF_StatOverride_RangedDamage_Desc>Масштабирует урон дальнобойного оружия, атак дыханием, взрывных способностей и запускаемых субъюнитов.</GCF_StatOverride_RangedDamage_Desc>
+  <GCF_StatOverride_Cooldown>Множитель перезарядки атак</GCF_StatOverride_Cooldown>
+  <GCF_StatOverride_Cooldown_Desc>Масштабирует время замаха и перезарядки оружия узлов (меньше 1.00 — быстрее, больше 1.00 — медленнее).</GCF_StatOverride_Cooldown_Desc>
+  <GCF_StatOverride_Armor>Множитель брони</GCF_StatOverride_Armor>
+  <GCF_StatOverride_Armor_Desc>Масштабирует показатели острой, тупой и тепловой брони (до лимита 200%).</GCF_StatOverride_Armor_Desc>
+  <GCF_StatOverride_MoveSpeed>Множитель скорости движения</GCF_StatOverride_MoveSpeed>
+  <GCF_StatOverride_MoveSpeed_Desc>Масштабирует скорость передвижения по земле и в полёте.</GCF_StatOverride_MoveSpeed_Desc>
+  <GCF_StatOverride_CombatPower>Множитель очков рейда</GCF_StatOverride_CombatPower>
+  <GCF_StatOverride_CombatPower_Desc>Масштабирует стоимость в очках рейда (меньшие значения повышают частоту появления, большие делают исполина реже).</GCF_StatOverride_CombatPower_Desc>
+  <GCF_StatOverride_ResetSingleBtn>Сбросить по умолч. (1.00x)</GCF_StatOverride_ResetSingleBtn>
+  <GCF_StatOverride_ResetAllBtn>Сбросить множители всех исполинов</GCF_StatOverride_ResetAllBtn>
+  <GCF_StatOverride_ConfirmBtn>Готово</GCF_StatOverride_ConfirmBtn>
   <GCF_GiantSource_BuiltIn>Встроенный</GCF_GiantSource_BuiltIn>
   <GCF_GiantSource_Custom>Пользовательский</GCF_GiantSource_Custom>
   <GCF_GiantSource_ExternalMod>{0}</GCF_GiantSource_ExternalMod>

@@ -39,6 +39,7 @@ namespace GiantCreatureFramework
         public readonly float minPy;
         public readonly float maxPy;
         public readonly int opaquePixelCount;
+        private Vector2[] cachedOpaqueContourUV;
 
         public bool HasAnyOpaquePixels => opaquePixelCount > 0;
 
@@ -221,6 +222,250 @@ namespace GiantCreatureFramework
             }
             int idx = y * width + x;
             return (bits[idx >> 6] & (1UL << (idx & 63))) != 0;
+        }
+
+        /// <summary>
+        /// Returns uv unchanged if it already lands on an opaque pixel; otherwise snaps uv to the closest
+        /// opaque pixel in the sprite so out-of-silhouette strikePixels never cause short air-lunges.
+        /// </summary>
+        public Vector2 ClampToNearestOpaqueUV(Vector2 uv)
+        {
+            if (opaquePixelCount == 0 || IsOpaqueUV(uv.x, uv.y))
+            {
+                return uv;
+            }
+
+            float targetPx = uv.x * widthF;
+            float targetPy = uv.y * heightF;
+            int cx = Mathf.Clamp((int)targetPx, (int)minPx, Math.Max((int)minPx, (int)maxPx - 1));
+            int cy = Mathf.Clamp((int)targetPy, (int)minPy, Math.Max((int)minPy, (int)maxPy - 1));
+            int cIdx = cy * width + cx;
+            if ((bits[cIdx >> 6] & (1UL << (cIdx & 63))) != 0)
+            {
+                return new Vector2((cx + 0.5f) / widthF, (cy + 0.5f) / heightF);
+            }
+
+            int minTX = (int)minPx >> TileShift;
+            int maxTX = Math.Max(minTX, ((int)maxPx - 1) >> TileShift);
+            int minTY = (int)minPy >> TileShift;
+            int maxTY = Math.Max(minTY, ((int)maxPy - 1) >> TileShift);
+
+            float bestDistSq = float.MaxValue;
+            int bestX = cx;
+            int bestY = cy;
+
+            for (int ty = minTY; ty <= maxTY; ty++)
+            {
+                int r0 = ty * integralStride;
+                int r1 = (ty + 1) * integralStride;
+                int pyStart = ty << TileShift;
+                int pyEnd = Math.Min(height, pyStart + TileSize);
+
+                // Quick vertical lower-bound prune against bestDistSq
+                float dyTile = targetPy < pyStart ? (pyStart - targetPy) : (targetPy > pyEnd ? (targetPy - pyEnd) : 0f);
+                if (dyTile * dyTile >= bestDistSq)
+                {
+                    continue;
+                }
+
+                for (int tx = minTX; tx <= maxTX; tx++)
+                {
+                    int anyInTile = anyOpaqueIntegral[r1 + tx + 1] - anyOpaqueIntegral[r0 + tx + 1] - anyOpaqueIntegral[r1 + tx] + anyOpaqueIntegral[r0 + tx];
+                    if (anyInTile == 0)
+                    {
+                        continue;
+                    }
+
+                    int pxStart = tx << TileShift;
+                    int pxEnd = Math.Min(width, pxStart + TileSize);
+                    float dxTile = targetPx < pxStart ? (pxStart - targetPx) : (targetPx > pxEnd ? (targetPx - pxEnd) : 0f);
+                    if (dxTile * dxTile + dyTile * dyTile >= bestDistSq)
+                    {
+                        continue;
+                    }
+
+                    for (int py = pyStart; py < pyEnd; py++)
+                    {
+                        int pRow = py * width;
+                        float dy = (py + 0.5f) - targetPy;
+                        float dySq = dy * dy;
+                        if (dySq >= bestDistSq)
+                        {
+                            continue;
+                        }
+                        for (int px = pxStart; px < pxEnd; px++)
+                        {
+                            int pIdx = pRow + px;
+                            if ((bits[pIdx >> 6] & (1UL << (pIdx & 63))) != 0)
+                            {
+                                float dx = (px + 0.5f) - targetPx;
+                                float dSq = dx * dx + dySq;
+                                if (dSq < bestDistSq)
+                                {
+                                    bestDistSq = dSq;
+                                    bestX = px;
+                                    bestY = py;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return new Vector2((bestX + 0.5f) / widthF, (bestY + 0.5f) / heightF);
+        }
+
+        /// <summary>
+        /// Lazily computes and caches a closed counter-clockwise UV silhouette polygon (up to 2*sliceCount + 2 vertices,
+        /// every vertex guaranteed to lie on an actual opaque sprite pixel) tracing the left and right edges of the sprite
+        /// across vertical slices so curved blades, jaws, and claws render their exact physical contact boundary.
+        /// </summary>
+        public ReadOnlySpan<Vector2> GetOpaqueBoundaryUVContour(int sliceCount = 12)
+        {
+            if (cachedOpaqueContourUV != null)
+            {
+                return cachedOpaqueContourUV;
+            }
+            if (opaquePixelCount == 0 || width <= 0 || height <= 0)
+            {
+                cachedOpaqueContourUV = Array.Empty<Vector2>();
+                return cachedOpaqueContourUV;
+            }
+
+            int loX = Mathf.Clamp((int)minPx, 0, width - 1);
+            int hiX = Mathf.Clamp((int)maxPx - 1, loX, width - 1);
+            int loY = Mathf.Clamp((int)minPy, 0, height - 1);
+            int hiY = Mathf.Clamp((int)maxPy - 1, loY, height - 1);
+            int spanY = hiY - loY + 1;
+            int slices = Mathf.Clamp(sliceCount, 4, Math.Max(4, Math.Min(24, spanY)));
+
+            Span<Vector2> rightPts = stackalloc Vector2[24];
+            Span<Vector2> leftPts = stackalloc Vector2[24];
+            int rightCount = 0;
+            int leftCount = 0;
+
+            Vector2 bottomPt = Vector2.zero;
+            bool hasBottom = false;
+            for (int px = loX; px <= hiX; px++)
+            {
+                int idx = loY * width + px;
+                if ((bits[idx >> 6] & (1UL << (idx & 63))) != 0)
+                {
+                    int sumX = px;
+                    int cnt = 1;
+                    for (int px2 = px + 1; px2 <= hiX; px2++)
+                    {
+                        int idx2 = loY * width + px2;
+                        if ((bits[idx2 >> 6] & (1UL << (idx2 & 63))) != 0)
+                        {
+                            sumX += px2;
+                            cnt++;
+                        }
+                    }
+                    bottomPt = new Vector2((sumX / (float)cnt + 0.5f) / widthF, (loY + 0.5f) / heightF);
+                    hasBottom = true;
+                    break;
+                }
+            }
+
+            Vector2 topPt = Vector2.zero;
+            bool hasTop = false;
+            for (int px = loX; px <= hiX; px++)
+            {
+                int idx = hiY * width + px;
+                if ((bits[idx >> 6] & (1UL << (idx & 63))) != 0)
+                {
+                    int sumX = px;
+                    int cnt = 1;
+                    for (int px2 = px + 1; px2 <= hiX; px2++)
+                    {
+                        int idx2 = hiY * width + px2;
+                        if ((bits[idx2 >> 6] & (1UL << (idx2 & 63))) != 0)
+                        {
+                            sumX += px2;
+                            cnt++;
+                        }
+                    }
+                    topPt = new Vector2((sumX / (float)cnt + 0.5f) / widthF, (hiY + 0.5f) / heightF);
+                    hasTop = true;
+                    break;
+                }
+            }
+
+            for (int s = 0; s < slices; s++)
+            {
+                int y0 = loY + (s * spanY) / slices;
+                int y1 = loY + ((s + 1) * spanY) / slices - 1;
+                if (y1 < y0) y1 = y0;
+                if (s == slices - 1) y1 = hiY;
+
+                int sliceLeftX = int.MaxValue;
+                int sliceLeftY = y0;
+                int sliceRightX = -1;
+                int sliceRightY = y0;
+
+                for (int py = y0; py <= y1; py++)
+                {
+                    int rowBase = py * width;
+                    for (int px = loX; px <= hiX; px++)
+                    {
+                        int idx = rowBase + px;
+                        if ((bits[idx >> 6] & (1UL << (idx & 63))) != 0)
+                        {
+                            if (px < sliceLeftX)
+                            {
+                                sliceLeftX = px;
+                                sliceLeftY = py;
+                            }
+                            break;
+                        }
+                    }
+                    for (int px = hiX; px >= loX; px--)
+                    {
+                        int idx = rowBase + px;
+                        if ((bits[idx >> 6] & (1UL << (idx & 63))) != 0)
+                        {
+                            if (px > sliceRightX)
+                            {
+                                sliceRightX = px;
+                                sliceRightY = py;
+                            }
+                            break;
+                        }
+                    }
+                }
+
+                if (sliceRightX >= 0)
+                {
+                    rightPts[rightCount++] = new Vector2((sliceRightX + 0.5f) / widthF, (sliceRightY + 0.5f) / heightF);
+                }
+                if (sliceLeftX < int.MaxValue)
+                {
+                    leftPts[leftCount++] = new Vector2((sliceLeftX + 0.5f) / widthF, (sliceLeftY + 0.5f) / heightF);
+                }
+            }
+
+            var poly = new List<Vector2>(rightCount + leftCount + 2);
+            static void AddDistinct(List<Vector2> dst, Vector2 cand)
+            {
+                if (dst.Count == 0 || (dst[dst.Count - 1] - cand).sqrMagnitude > 1e-6f)
+                {
+                    dst.Add(cand);
+                }
+            }
+
+            if (hasBottom) AddDistinct(poly, bottomPt);
+            for (int i = 0; i < rightCount; i++) AddDistinct(poly, rightPts[i]);
+            if (hasTop) AddDistinct(poly, topPt);
+            for (int i = leftCount - 1; i >= 0; i--) AddDistinct(poly, leftPts[i]);
+
+            if (poly.Count >= 2 && (poly[0] - poly[poly.Count - 1]).sqrMagnitude <= 1e-6f)
+            {
+                poly.RemoveAt(poly.Count - 1);
+            }
+
+            cachedOpaqueContourUV = poly.Count > 0 ? poly.ToArray() : Array.Empty<Vector2>();
+            return cachedOpaqueContourUV;
         }
 
         /// <summary>

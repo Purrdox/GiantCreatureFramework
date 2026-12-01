@@ -298,6 +298,12 @@ namespace GiantCreatureFramework
         public int FadeOutTicksLeft;
         public int FadeOutTicksTotal;
 
+        public int[] StrikeWeaponBoneIndices = Array.Empty<int>();
+        public readonly HashSet<int> StruckTargetIdsThisSwing = new HashSet<int>();
+        public bool PrimaryStrikeDamageDealtThisSwing;
+        public int ExtraTargetsHitThisSwing;
+        public bool PlayedHitSoundThisSwing;
+
         public long TotalShotsOrStrikesFired;
 
         public BonePartWeaponGroup(BoneNodeDef bone, int boneIndex, List<GiantPartAttackDef> attacks)
@@ -368,6 +374,14 @@ namespace GiantCreatureFramework
             HasLastTrackedTargetXZ = false;
         }
 
+        public void ResetSwingStrikeState()
+        {
+            StruckTargetIdsThisSwing.Clear();
+            PrimaryStrikeDamageDealtThisSwing = false;
+            ExtraTargetsHitThisSwing = 0;
+            PlayedHitSoundThisSwing = false;
+        }
+
         public void AbortActiveCycle(int minResetCooldown = 6)
         {
             if (IsAnimating)
@@ -396,6 +410,7 @@ namespace GiantCreatureFramework
             BurstShotTimer = 0;
             AnimSampleTick = 0f;
             TraverseHoldTicks = 0;
+            ResetSwingStrikeState();
             if (CooldownTicksLeft < minResetCooldown)
             {
                 CooldownTicksLeft = minResetCooldown;
@@ -418,13 +433,60 @@ namespace GiantCreatureFramework
         private bool forcedTargetStartedDowned;
         private bool fireAtWill = true;
 
+        public const float PawnSpriteContactRadius = 0.42f;
+        public const int MeleeDebugContactLingerTicks = 42;
+
+        public readonly struct MeleeDebugContactRecord
+        {
+            public readonly int Tick;
+            public readonly int VictimThingId;
+            public readonly Vector2 OriginXZ;
+            public readonly Vector2 ContactXZ;
+            public readonly Vector2 VictimCenterXZ;
+            public readonly bool Dodged;
+            public readonly float Damage;
+
+            public MeleeDebugContactRecord(
+                int tick,
+                int victimThingId,
+                Vector2 originXZ,
+                Vector2 contactXZ,
+                Vector2 victimCenterXZ,
+                bool dodged,
+                float damage)
+            {
+                Tick = tick;
+                VictimThingId = victimThingId;
+                OriginXZ = originXZ;
+                ContactXZ = contactXZ;
+                VictimCenterXZ = victimCenterXZ;
+                Dodged = dodged;
+                Damage = damage;
+            }
+        }
+
         private readonly List<Thing> cachedHostileCandidates = new List<Thing>(32);
         private int lastCandidateScanTick = -999;
         private int groupEvalCursor;
         private BoneWorldPose[] livePoseScratch = Array.Empty<BoneWorldPose>();
+        private BoneLocalPose[] strikeLocalPoseScratch = Array.Empty<BoneLocalPose>();
+        private BoneWorldPose[] strikeWorldPoseScratch = Array.Empty<BoneWorldPose>();
+        private BoneWorldPose[] strikeWorldPoseEndScratch = Array.Empty<BoneWorldPose>();
+        private int[] allNonCoreBoneIndices = Array.Empty<int>();
+        private readonly List<Thing> meleeContactCandidatesScratch = new List<Thing>(16);
+        private readonly HashSet<int> meleeContactCandidateIdSet = new HashSet<int>();
         private BoneLocalPose[] clipEvalScratch = Array.Empty<BoneLocalPose>();
         private bool[] clipHasTrackMask = Array.Empty<bool>();
         private bool[] bezierChainBoneMask = Array.Empty<bool>();
+        private byte[] debugBoneDrawStateScratch = Array.Empty<byte>();
+        private readonly MeleeDebugContactRecord[] meleeDebugContacts = new MeleeDebugContactRecord[24];
+        private int meleeDebugContactWriteIdx;
+        private int meleeDebugContactCount;
+
+        public int TotalMeleeSwingsStarted { get; private set; }
+        public int TotalMeleeSpriteContacts { get; private set; }
+        public int TotalMeleeHitsLanded { get; private set; }
+        public int TotalMeleeTargetDodges { get; private set; }
 
         public IReadOnlyList<BonePartWeaponGroup> Groups => groups;
         public bool HasAnyPartWeapons => groups.Length > 0;
@@ -475,17 +537,42 @@ namespace GiantCreatureFramework
                 activeRigDef = null;
                 groups = Array.Empty<BonePartWeaponGroup>();
                 livePoseScratch = Array.Empty<BoneWorldPose>();
+                strikeLocalPoseScratch = Array.Empty<BoneLocalPose>();
+                strikeWorldPoseScratch = Array.Empty<BoneWorldPose>();
+                strikeWorldPoseEndScratch = Array.Empty<BoneWorldPose>();
+                allNonCoreBoneIndices = Array.Empty<int>();
                 clipEvalScratch = Array.Empty<BoneLocalPose>();
                 clipHasTrackMask = Array.Empty<bool>();
                 bezierChainBoneMask = Array.Empty<bool>();
+                debugBoneDrawStateScratch = Array.Empty<byte>();
                 return;
             }
 
             BoneNodeDef[] nodes = rig.SortedNodes;
             livePoseScratch = new BoneWorldPose[nodes.Length];
+            strikeLocalPoseScratch = new BoneLocalPose[nodes.Length];
+            strikeWorldPoseScratch = new BoneWorldPose[nodes.Length];
+            strikeWorldPoseEndScratch = new BoneWorldPose[nodes.Length];
             clipEvalScratch = new BoneLocalPose[nodes.Length];
             clipHasTrackMask = new bool[nodes.Length];
             bezierChainBoneMask = new bool[nodes.Length];
+            debugBoneDrawStateScratch = new byte[nodes.Length];
+            var nonCoreList = new List<int>(nodes.Length);
+            for (int b = 0; b < nodes.Length; b++)
+            {
+                if (nodes[b] != null && nodes[b].ResolveEffectiveCollisionRole() != BoneCollisionRole.CoreHull)
+                {
+                    nonCoreList.Add(b);
+                }
+            }
+            if (nonCoreList.Count == 0)
+            {
+                for (int b = 0; b < nodes.Length; b++)
+                {
+                    nonCoreList.Add(b);
+                }
+            }
+            allNonCoreBoneIndices = nonCoreList.ToArray();
             if (rig.bezierChains != null)
             {
                 for (int c = 0; c < rig.bezierChains.Count; c++)
@@ -608,6 +695,7 @@ namespace GiantCreatureFramework
                             MaxTurretAimAngleDeg = isTurret ? maxTurretArc : 0f,
                             DefaultRangeAnchorBoneIndex = defaultAnchorIdx
                         };
+                        grp.StrikeWeaponBoneIndices = BuildStrikeWeaponBoneIndices(rig, nodes, grp);
                         built.Add(grp);
                     }
                 }
@@ -619,6 +707,44 @@ namespace GiantCreatureFramework
             }
             lastCandidateScanTick = -999;
             cachedHostileCandidates.Clear();
+        }
+
+        private static int[] BuildStrikeWeaponBoneIndices(GiantRigDef rig, BoneNodeDef[] nodes, BonePartWeaponGroup grp)
+        {
+            if (grp == null || rig == null || nodes == null || (uint)grp.BoneIndex >= (uint)nodes.Length)
+            {
+                return Array.Empty<int>();
+            }
+            if (grp.BoneIndex == 0)
+            {
+                return new[] { 0 };
+            }
+
+            var list = new List<int>(4);
+            int p = nodes[grp.BoneIndex]?.parentRuntimeIndex ?? -1;
+            if (p > 0
+                && p < nodes.Length
+                && nodes[p] != null
+                && nodes[p].ResolveEffectiveCollisionRole() != BoneCollisionRole.CoreHull
+                && p != grp.DefaultRangeAnchorBoneIndex)
+            {
+                string pId = nodes[p].nodeId ?? string.Empty;
+                if (grp.Bone.isRigid
+                    || pId.IndexOf("skull", StringComparison.OrdinalIgnoreCase) >= 0
+                    || pId.IndexOf("head", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    list.Add(p);
+                }
+            }
+
+            for (int b = 0; b < nodes.Length; b++)
+            {
+                if (rig.IsBoneInSubtree(b, grp.BoneIndex))
+                {
+                    list.Add(b);
+                }
+            }
+            return list.ToArray();
         }
 
         private void PrecomputeMeleeStrikeImpactProfiles(GiantRigDef rig, BoneNodeDef[] nodes, BonePartWeaponGroup[] builtGroups)
@@ -765,6 +891,14 @@ namespace GiantCreatureFramework
                 if (targCell.IsValid && (other.Position - targCell).LengthHorizontalSquared <= 16)
                 {
                     return true;
+                }
+                if (rigComp?.Pawn != null && grp.ActiveAttack != null && IsValidHostileThing(rigComp.Pawn, other))
+                {
+                    float r = grp.ActiveAttack.range + 4.5f;
+                    if ((other.Position - rigComp.Pawn.Position).LengthHorizontalSquared <= Mathf.CeilToInt(r * r))
+                    {
+                        return true;
+                    }
                 }
             }
             return false;
@@ -1893,7 +2027,21 @@ namespace GiantCreatureFramework
                     RefreshGroupTrackedLookTarget(grp, pawn);
                     float prev = grp.AnimSampleTick;
                     grp.AnimSampleTick += 1f;
-                    if (grp.ActiveAttack?.attackAnim != null && grp.ActiveAttack.kind != GiantPartAttackKind.Melee)
+                    if (grp.ActiveAttack != null && grp.ActiveAttack.kind == GiantPartAttackKind.Melee)
+                    {
+                        GetMeleeActiveStrikeWindow(grp.AnimImpactTick, grp.AnimDurationTicks, out float strikeStart, out float strikeEnd);
+                        if (prev < strikeEnd)
+                        {
+                            SweepAndResolveMeleeSpriteContacts(
+                                grp,
+                                grp.ActiveAttack,
+                                pawn,
+                                Mathf.Max(prev, strikeStart),
+                                Mathf.Min(grp.AnimSampleTick, strikeEnd),
+                                meleeDmgFactor);
+                        }
+                    }
+                    else if (grp.ActiveAttack?.attackAnim != null)
                     {
                         rigComp.EvaluateClipEvents(grp.ActiveAttack.attackAnim, prev, grp.AnimSampleTick, isLoop: false);
                     }
@@ -1904,6 +2052,7 @@ namespace GiantCreatureFramework
                         grp.ActiveAttackIndex = -1;
                         grp.ContactLungePeakLocalXZ = Vector2.zero;
                         grp.HasTargetWorldXZ = false;
+                        grp.ResetSwingStrikeState();
                     }
                     if (grp.Phase != PartWeaponPhase.CooldownIdle)
                     {
@@ -1915,18 +2064,24 @@ namespace GiantCreatureFramework
                 case PartWeaponPhase.WarmingUp:
                 {
                     GiantPartAttackDef atk = grp.ActiveAttack;
+                    bool validWarmup = atk != null && (atk.kind == GiantPartAttackKind.Melee
+                        ? IsTargetStillValidForMeleeWarmup(grp, atk, pawn)
+                        : IsTargetStillValidForWarmup(grp, atk, pawn));
                     if (atk == null ||
                         (cockpit != null && atk.requiresPrimaryWeaponOperator && !cockpit.CanFirePrimaryWeapons) ||
-                        !IsTargetStillValidForWarmup(grp, atk, pawn))
+                        !validWarmup)
                     {
                         grp.AbortActiveCycle(8);
                         return;
                     }
 
-                    UpdateTargetWorldXZ(grp);
-                    if (grp.WarmupTicksLeft > 2)
+                    if (IsTargetStillAliveAndInMap(grp.CurrentTarget, pawn.Map))
                     {
-                        UpdateDynamicMeleeContactLunge(grp, atk, pawn, smoothExisting: true);
+                        UpdateTargetWorldXZ(grp);
+                        if (grp.WarmupTicksLeft > 2)
+                        {
+                            UpdateDynamicMeleeContactLunge(grp, atk, pawn, smoothExisting: true);
+                        }
                     }
                     grp.WarmupTicksLeft--;
                     float p01 = grp.WarmupTicksTotal > 0
@@ -1937,6 +2092,20 @@ namespace GiantCreatureFramework
                     if (atk.attackAnim != null && atk.kind != GiantPartAttackKind.Melee && grp.AnimSampleTick > prevAnim)
                     {
                         rigComp.EvaluateClipEvents(atk.attackAnim, prevAnim, grp.AnimSampleTick, isLoop: false);
+                    }
+                    else if (atk.kind == GiantPartAttackKind.Melee && grp.WarmupTicksLeft > 0)
+                    {
+                        GetMeleeActiveStrikeWindow(grp.AnimImpactTick, grp.AnimDurationTicks, out float strikeStart, out _);
+                        if (grp.AnimSampleTick >= strikeStart)
+                        {
+                            SweepAndResolveMeleeSpriteContacts(
+                                grp,
+                                atk,
+                                pawn,
+                                Mathf.Max(prevAnim, strikeStart),
+                                grp.AnimSampleTick,
+                                meleeDmgFactor);
+                        }
                     }
 
                     if (grp.WarmupTicksLeft <= 0)
@@ -2000,18 +2169,27 @@ namespace GiantCreatureFramework
                         rigComp.EvaluateClipEvents(atk.attackAnim, prevAnim, grp.AnimSampleTick, isLoop: false);
                     }
 
-                    if (!IsTargetStillAliveAndInMap(grp.CurrentTarget, pawn.Map))
+                    if (atk.kind != GiantPartAttackKind.Melee && !IsTargetStillAliveAndInMap(grp.CurrentTarget, pawn.Map))
+                    {
+                        BeginFollowThroughAndCooldown(grp, atk, reloadMult);
+                        return;
+                    }
+                    if (atk.kind == GiantPartAttackKind.Melee && !IsTargetStillValidForMeleeWarmup(grp, atk, pawn))
                     {
                         BeginFollowThroughAndCooldown(grp, atk, reloadMult);
                         return;
                     }
 
-                    UpdateTargetWorldXZ(grp);
+                    if (IsTargetStillAliveAndInMap(grp.CurrentTarget, pawn.Map))
+                    {
+                        UpdateTargetWorldXZ(grp);
+                    }
                     grp.BurstShotTimer--;
                     if (grp.BurstShotTimer <= 0)
                     {
                         if (atk.kind == GiantPartAttackKind.Melee)
                         {
+                            grp.ResetSwingStrikeState();
                             ExecutePartMeleeStrike(grp, atk, pawn, accMult, meleeDmgFactor);
                         }
                         else
@@ -2070,7 +2248,12 @@ namespace GiantCreatureFramework
                 grp.AnimImpactTick = chosenAtk.attackAnim != null ? chosenAtk.attackAnim.ResolveImpactTick() : grp.AnimDurationTicks * 0.45f;
                 grp.AnimSampleTick = 0f;
                 grp.ContactLungePeakLocalXZ = Vector2.zero;
+                grp.ResetSwingStrikeState();
                 grp.Phase = PartWeaponPhase.WarmingUp;
+                if (chosenAtk.kind == GiantPartAttackKind.Melee)
+                {
+                    TotalMeleeSwingsStarted++;
+                }
                 UpdateDynamicMeleeContactLunge(grp, chosenAtk, pawn, smoothExisting: false);
                 if (IsFullBodyChoreographyMeleeClip(grp, chosenAtk) && groups.Length > 1)
                 {
@@ -2122,7 +2305,14 @@ namespace GiantCreatureFramework
             }
             else if (atk.kind == GiantPartAttackKind.Melee)
             {
-                ExecutePartMeleeStrike(grp, atk, pawn, accMult, meleeDmgFactor);
+                GetMeleeActiveStrikeWindow(grp.AnimImpactTick, grp.AnimDurationTicks, out float strikeStart, out _);
+                SweepAndResolveMeleeSpriteContacts(
+                    grp,
+                    atk,
+                    pawn,
+                    Mathf.Max(prevAnim, strikeStart),
+                    grp.AnimImpactTick,
+                    meleeDmgFactor);
                 grp.TotalShotsOrStrikesFired++;
                 int remaining = atk.burstShotCount - 1;
                 if (remaining > 0)
@@ -2158,6 +2348,7 @@ namespace GiantCreatureFramework
                 grp.ActiveAttackIndex = -1;
                 grp.ContactLungePeakLocalXZ = Vector2.zero;
                 grp.HasTargetWorldXZ = false;
+                grp.ResetSwingStrikeState();
             }
         }
 
@@ -2197,7 +2388,7 @@ namespace GiantCreatureFramework
             }
 
             Thing target = grp.CurrentTarget.Thing;
-            if (target == null || !target.Spawned)
+            if (target == null || target.Destroyed || (!target.Spawned && (Current.Game != null || !target.Position.IsValid)))
             {
                 grp.ContactLungePeakLocalXZ = Vector2.zero;
                 return;
@@ -2208,14 +2399,43 @@ namespace GiantCreatureFramework
             Vector3 selfSim = CompGiantRig.GetSimTickPos(pawn);
             Vector2 rootXZ = new Vector2(selfSim.x, selfSim.z);
             Vector2 anchorWorldXZ = rootXZ + RotateLocalToHeadingXZ(prof.AnchorRestLocalXZ, curHeading);
-            Vector2 nominalImpactXZ = rootXZ + RotateLocalToHeadingXZ(prof.ImpactLocalXZ, curHeading);
 
             Vector3 targSim = target is Pawn tp ? CompGiantRig.GetSimTickPos(tp) : target.DrawPos;
             Vector2 targetCenterXZ = new Vector2(targSim.x, targSim.z);
-            Vector2 aimFromAnchor = grp.IsLookChainDriven
-                ? SteerVectorTowardsXZ(nominalImpactXZ - anchorWorldXZ, targetCenterXZ - anchorWorldXZ, maxTurnDeg: 28f)
-                : (nominalImpactXZ - anchorWorldXZ);
-            Vector2 unlungedStrikeXZ = anchorWorldXZ + aimFromAnchor;
+
+            Vector2 unlungedStrikeXZ;
+            float pitchForeshorten = 0f;
+            Vector2 savedLunge = grp.ContactLungePeakLocalXZ;
+            grp.ContactLungePeakLocalXZ = Vector2.zero;
+            float impactSample = grp.AnimImpactTick > 0.01f
+                ? grp.AnimImpactTick
+                : (atk.attackAnim != null ? atk.attackAnim.ResolveImpactTick() : 10f);
+            bool solvedExactImpact = SolveStrikeWorldPosesAtSampleTick(grp, atk, impactSample, strikeWorldPoseScratch)
+                && (uint)grp.BoneIndex < (uint)strikeWorldPoseScratch.Length
+                && strikeWorldPoseScratch[grp.BoneIndex].visible;
+            grp.ContactLungePeakLocalXZ = savedLunge;
+
+            if (solvedExactImpact)
+            {
+                rigComp.EnsureAlphaMasksLoaded();
+                ReadOnlySpan<TextureAlphaMask> rigMasks = rigComp.AlphaMasksSpan;
+                Vector2 sUv = atk.ResolveStrikeUV(grp.Bone.textureResolution);
+                if ((uint)grp.BoneIndex < (uint)rigMasks.Length && rigMasks[grp.BoneIndex] != null && rigMasks[grp.BoneIndex].HasAnyOpaquePixels)
+                {
+                    sUv = rigMasks[grp.BoneIndex].ClampToNearestOpaqueUV(sUv);
+                }
+                unlungedStrikeXZ = strikeWorldPoseScratch[grp.BoneIndex].UVToWorldXZ(sUv.x, sUv.y);
+                Vector2 flatStrikeXZ = strikeWorldPoseScratch[grp.BoneIndex].UVToWorldXZFlat(sUv.x, sUv.y);
+                pitchForeshorten = Mathf.Max(0f, Vector2.Distance(rootXZ, flatStrikeXZ) - Vector2.Distance(rootXZ, unlungedStrikeXZ));
+            }
+            else
+            {
+                Vector2 nominalImpactXZ = rootXZ + RotateLocalToHeadingXZ(prof.ImpactLocalXZ, curHeading);
+                Vector2 aimFromAnchor = grp.IsLookChainDriven
+                    ? SteerVectorTowardsXZ(nominalImpactXZ - anchorWorldXZ, targetCenterXZ - anchorWorldXZ, maxTurnDeg: 28f)
+                    : (nominalImpactXZ - anchorWorldXZ);
+                unlungedStrikeXZ = anchorWorldXZ + aimFromAnchor;
+            }
 
             Vector2 toTarget = targetCenterXZ - anchorWorldXZ;
             Vector2 attackDir = toTarget.sqrMagnitude > 0.04f
@@ -2249,8 +2469,8 @@ namespace GiantCreatureFramework
             }
             else if (target is Pawn)
             {
-                // Crisp edge touch against 1x1 pawn without sliding the giant's sprite over top of the colonist
-                desiredStrikeXZ = targetCenterXZ - attackDir * 0.24f;
+                // Crisp sprite overlap against 1x1 pawn body disc without sliding the giant's hull over the colonist
+                desiredStrikeXZ = targetCenterXZ - attackDir * 0.14f;
             }
             else
             {
@@ -2261,9 +2481,11 @@ namespace GiantCreatureFramework
                 desiredStrikeXZ = edgeXZ + attackDir * 0.15f;
             }
 
-            float maxLunge = Mathf.Clamp(rig.maxDynamicMeleeContactLungeCells, 0f, 2.0f);
-            float forwardShift = Mathf.Clamp(Vector2.Dot(desiredStrikeXZ - unlungedStrikeXZ, attackDir), -maxLunge, maxLunge);
-            Vector2 worldShift = attackDir * forwardShift;
+            float maxLunge = Mathf.Clamp(rig.maxDynamicMeleeContactLungeCells + 0.35f + pitchForeshorten, 0f, 2.4f);
+            Vector2 rawDelta = desiredStrikeXZ - unlungedStrikeXZ;
+            float fwdComp = Mathf.Max(-0.25f, Vector2.Dot(rawDelta, attackDir));
+            Vector2 latVec = rawDelta - attackDir * Vector2.Dot(rawDelta, attackDir);
+            Vector2 worldShift = Vector2.ClampMagnitude(attackDir * fwdComp + latVec, maxLunge);
             Vector2 targetLocal = InverseRotateHeadingToLocalXZ(worldShift, curHeading);
             grp.ContactLungePeakLocalXZ = smoothExisting
                 ? Vector2.Lerp(grp.ContactLungePeakLocalXZ, targetLocal, 0.35f)
@@ -2962,6 +3184,70 @@ namespace GiantCreatureFramework
             }
             return true;
         }
+
+        /// <summary>
+        /// Melee warmup validity guard: never cancels an active melee swing because of tight mathematical
+        /// fleshGap/sector drift. Only aborts if no valid target remains within reach or unobstructed LOS.
+        /// </summary>
+        private bool IsTargetStillValidForMeleeWarmup(BonePartWeaponGroup grp, GiantPartAttackDef atk, Pawn pawn)
+        {
+            Map map = pawn?.Map;
+            if (map == null || atk == null)
+            {
+                return false;
+            }
+
+            if (IsTargetStillAliveAndInMap(grp.CurrentTarget, map) && grp.CurrentTarget.HasThing)
+            {
+                Thing primary = grp.CurrentTarget.Thing;
+                if (!GiantFlightUtility.ShouldBlockMeleeAgainstAirborneTarget(pawn, primary) &&
+                    GiantFlightUtility.CanAirborneAttackerMeleeTarget(rigComp, atk, primary))
+                {
+                    Vector2 originXZ = GetBoneOriginWorldXZ(grp, atk, out _);
+                    float dist = MeasureDistanceFromPartToTarget(originXZ, atk, grp, primary, out Vector2 targetXZ);
+                    if (dist <= atk.range + 3.5f)
+                    {
+                        if (!atk.requireLineOfSight || HasMeleeLineOfSightToTarget(pawn, originXZ, targetXZ, primary, map))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // Keep the swing alive if any hostile target is near the swing envelope so sweeping blades/jaws still connect
+            float keepRadius = atk.range + 2.5f;
+            float keepRadiusSq = keepRadius * keepRadius;
+            Vector3 selfPos = CompGiantRig.GetSimTickPos(pawn);
+            Vector2 selfXZ = new Vector2(selfPos.x, selfPos.z);
+            for (int i = 0; i < cachedHostileCandidates.Count; i++)
+            {
+                Thing cand = cachedHostileCandidates[i];
+                if (cand == null || cand.Destroyed || !cand.Spawned || cand.Map != map)
+                {
+                    continue;
+                }
+                if (cand is Pawn cp && cp.Dead)
+                {
+                    continue;
+                }
+                if (!IsValidHostileThing(pawn, cand) ||
+                    GiantFlightUtility.ShouldBlockMeleeAgainstAirborneTarget(pawn, cand) ||
+                    !GiantFlightUtility.CanAirborneAttackerMeleeTarget(rigComp, atk, cand))
+                {
+                    continue;
+                }
+                Vector3 wp = cand is Pawn tp ? CompGiantRig.GetSimTickPos(tp) : cand.DrawPos;
+                float dx = wp.x - selfXZ.x;
+                float dz = wp.z - selfXZ.y;
+                if (dx * dx + dz * dz <= keepRadiusSq)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
         private static bool IsTargetStillAliveAndInMap(LocalTargetInfo targ, Map map)
         {
             if (!targ.IsValid || map == null)
@@ -3173,6 +3459,18 @@ namespace GiantCreatureFramework
             atk.soundCastTail?.PlayOneShotOnCamera(map);
         }
 
+        public static void GetMeleeActiveStrikeWindow(float impactTick, float durationTicks, out float startTick, out float endTick)
+        {
+            float imp = Mathf.Max(1f, impactTick);
+            float dur = Mathf.Max(imp + 1f, durationTicks);
+            startTick = imp * 0.58f;
+            endTick = Mathf.Min(dur - 1.5f, imp + Mathf.Clamp((dur - imp) * 0.38f, 2.0f, 6.5f));
+            if (endTick < imp)
+            {
+                endTick = imp;
+            }
+        }
+
         private void ExecutePartMeleeStrike(
             BonePartWeaponGroup grp,
             GiantPartAttackDef atk,
@@ -3180,137 +3478,987 @@ namespace GiantCreatureFramework
             float cockpitAccuracyMult,
             float meleeDmgFactor)
         {
-            Map map = caster.Map;
-            if (map == null || atk.damageDef == null || !grp.CurrentTarget.HasThing)
+            if (caster?.Map == null || atk?.damageDef == null)
+            {
+                return;
+            }
+            SweepAndResolveMeleeSpriteContacts(
+                grp,
+                atk,
+                caster,
+                grp.AnimSampleTick,
+                grp.AnimSampleTick,
+                meleeDmgFactor);
+        }
+
+        /// <summary>
+        /// Post-pose melee contact hook invoked immediately after EvaluateCurrentPoseAndPublish(1f)
+        /// so any strike contact created by this tick's heading/steering update resolves on the exact rendered frame.
+        /// </summary>
+        public void EvaluatePostPoseMeleeSpriteContacts()
+        {
+            Pawn caster = rigComp?.Pawn;
+            if (caster == null || !caster.Spawned || caster.Map == null || groups.Length == 0)
             {
                 return;
             }
 
-            Thing primaryVictim = grp.CurrentTarget.Thing;
-            if (primaryVictim == null || primaryVictim.Destroyed || !primaryVictim.Spawned || primaryVictim.Map != map)
+            bool solvedLive = false;
+            float meleeDmgFactor = -1f;
+            for (int g = 0; g < groups.Length; g++)
             {
-                return;
-            }
-
-            rigComp.SolveLiveWorldPoses(livePoseScratch);
-            bool isFullHullSpin = atk.attackAnim != null && atk.attackAnim.coupledBodyMotionFactor >= 0.99f;
-            float maxStrikeSlack = isFullHullSpin ? 2.6f : (atk.independentOverlay ? 0.35f : 0.45f);
-            if (!CanPartAttackReachAndSeeTarget(grp, atk, primaryVictim, checkSector: !isFullHullSpin, extraRangeSlack: maxStrikeSlack, checkMinRange: false))
-            {
-                return;
-            }
-            Vector2 strikeOriginXZ = GetBoneOriginWorldXZ(grp, atk, out _);
-            float dist = MeasureDistanceFromPartToTarget(strikeOriginXZ, atk, grp, primaryVictim, out Vector2 impactXZ);
-            if (dist > atk.range + maxStrikeSlack)
-            {
-                return;
-            }
-            Vector3 strikeWorld = new Vector3(strikeOriginXZ.x, caster.DrawPos.y, strikeOriginXZ.y);
-            Vector3 victimWorld = new Vector3(impactXZ.x, primaryVictim.DrawPos.y, impactXZ.y);
-            if (isFullHullSpin && atk.burstShotCount > 1 && primaryVictim is Pawn spinVictimPawn && GiantFastLookup.TryGetRig(spinVictimPawn) is CompGiantRig spinVictimRig)
-            {
-                Vector3 victimCenter = CompGiantRig.GetSimTickPos(spinVictimPawn);
-                victimCenter.y = primaryVictim.DrawPos.y;
-                float vRad = spinVictimRig.CurrentHeadingDeg * Mathf.Deg2Rad;
-                Vector3 victimFwd = new Vector3(Mathf.Sin(vRad), 0f, Mathf.Cos(vRad));
-                Vector3 victimRight = new Vector3(victimFwd.z, 0f, -victimFwd.x);
-                switch (grp.TotalShotsOrStrikesFired & 3)
+                BonePartWeaponGroup grp = groups[g];
+                GiantPartAttackDef atk = grp.ActiveAttack;
+                if (!grp.IsAnimating || atk == null || atk.kind != GiantPartAttackKind.Melee || atk.damageDef == null)
                 {
-                    case 0:
-                        strikeWorld = victimCenter - victimRight * 9.0f;
-                        victimWorld = victimCenter - victimRight * 2.0f;
-                        break;
-                    case 1:
-                        strikeWorld = victimCenter - victimFwd * 0.55f + victimRight * 0.15f;
-                        victimWorld = victimCenter - victimFwd * 0.35f;
-                        break;
-                    case 2:
-                        strikeWorld = victimCenter + victimRight * 9.0f;
-                        victimWorld = victimCenter + victimRight * 2.0f;
-                        break;
-                    default:
-                        strikeWorld = victimCenter - victimFwd * 8.5f;
-                        victimWorld = victimCenter - victimFwd * 2.8f;
-                        break;
+                    continue;
                 }
-                strikeWorld.y = caster.DrawPos.y;
-            }
-            Vector3 dir = victimWorld - strikeWorld;
-            dir.y = 0f;
-            float strikeAngle = dir.sqrMagnitude > 1e-4f
-                ? Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg
-                : rigComp.CurrentHeadingDeg;
+                if (!rigComp.IsBoneIntact(grp.Bone.nodeId))
+                {
+                    continue;
+                }
 
-            IntVec3 soundCell = primaryVictim.Position.InBounds(map) ? primaryVictim.Position : caster.Position;
-            if (!RollVanillaMeleeHit(caster, primaryVictim, cockpitAccuracyMult, map, atk.soundMiss, out _))
+                GetMeleeActiveStrikeWindow(grp.AnimImpactTick, grp.AnimDurationTicks, out float strikeStart, out float strikeEnd);
+                if (grp.AnimSampleTick < strikeStart || grp.AnimSampleTick > strikeEnd)
+                {
+                    continue;
+                }
+
+                if (!solvedLive)
+                {
+                    if (!rigComp.SolveLiveWorldPoses(livePoseScratch))
+                    {
+                        return;
+                    }
+                    meleeDmgFactor = caster.GetStatValue(StatDefOf.MeleeDamageFactor, applyPostProcess: true);
+                    solvedLive = true;
+                }
+
+                ResolveMeleeSpriteContactsAtWorldPoses(grp, atk, caster, livePoseScratch, meleeDmgFactor);
+            }
+        }
+
+        private int ComputeAdaptiveSweepSteps(BonePartWeaponGroup grp, GiantPartAttackDef atk, float a, float b)
+        {
+            if (b - a <= 1e-4f)
+            {
+                return 1;
+            }
+            float tipTravel = 0f;
+            if (SolveStrikeWorldPosesAtSampleTick(grp, atk, a, strikeWorldPoseScratch) &&
+                SolveStrikeWorldPosesAtSampleTick(grp, atk, b, strikeWorldPoseEndScratch))
+            {
+                int[] checkBones = grp.StrikeWeaponBoneIndices;
+                for (int i = 0; i < checkBones.Length; i++)
+                {
+                    int bIdx = checkBones[i];
+                    if ((uint)bIdx < (uint)strikeWorldPoseScratch.Length &&
+                        strikeWorldPoseScratch[bIdx].visible &&
+                        strikeWorldPoseEndScratch[bIdx].visible)
+                    {
+                        float d0 = Vector2.Distance(
+                            strikeWorldPoseScratch[bIdx].UVToWorldXZ(0.5f, 0.15f),
+                            strikeWorldPoseEndScratch[bIdx].UVToWorldXZ(0.5f, 0.15f));
+                        float d1 = Vector2.Distance(
+                            strikeWorldPoseScratch[bIdx].UVToWorldXZ(0.5f, 0.85f),
+                            strikeWorldPoseEndScratch[bIdx].UVToWorldXZ(0.5f, 0.85f));
+                        float dMax = Mathf.Max(d0, d1);
+                        if (dMax > tipTravel)
+                        {
+                            tipTravel = dMax;
+                        }
+                    }
+                }
+            }
+            return Mathf.Clamp(Mathf.CeilToInt(Mathf.Max((b - a) / 0.5f, tipTravel / 0.35f)), 1, 64);
+        }
+
+        public bool DoesMeleeSweepOverlapTarget(
+            BonePartWeaponGroup grp,
+            GiantPartAttackDef atk,
+            Thing target,
+            Vector2 targetCenterXZ,
+            CompGiantRig targetRig,
+            float sampleTickStart,
+            float sampleTickEnd,
+            out Vector2 contactWorldXZ)
+        {
+            contactWorldXZ = targetCenterXZ;
+            GiantRigDef rig = rigComp?.RigDef;
+            if (rig == null || grp == null || atk == null)
+            {
+                return false;
+            }
+
+            rigComp.EnsureAlphaMasksLoaded();
+            ReadOnlySpan<TextureAlphaMask> masks = rigComp.AlphaMasksSpan;
+            ReadOnlySpan<SoftWhipRibbonSnapshot> whips = rigComp.SoftWhipSnapshotsSpan;
+            ReadOnlySpan<TextureAlphaMask> whipMasks = rigComp.SoftWhipAlphaMasksSpan;
+            bool isFullHullSpin = atk.attackAnim != null && atk.attackAnim.coupledBodyMotionFactor >= 0.99f;
+            int[] boneIndices = isFullHullSpin ? allNonCoreBoneIndices : grp.StrikeWeaponBoneIndices;
+            Vector2 fallbackStrikeUV = atk.ResolveStrikeUV(grp.Bone.textureResolution);
+            int whipRootIdx = atk.useSoftWhipTip ? grp.BoneIndex : -1;
+
+            float a = Mathf.Min(sampleTickStart, sampleTickEnd);
+            float b = Mathf.Max(sampleTickStart, sampleTickEnd);
+            int steps = ComputeAdaptiveSweepSteps(grp, atk, a, b);
+            for (int s = 0; s <= steps; s++)
+            {
+                float t = steps == 0 ? b : Mathf.Lerp(a, b, s / (float)steps);
+                if (SolveStrikeWorldPosesAtSampleTick(grp, atk, t, strikeWorldPoseScratch) &&
+                    TryTestWeaponSpriteOverlapTarget(
+                        rig,
+                        strikeWorldPoseScratch,
+                        masks,
+                        boneIndices,
+                        fallbackStrikeUV,
+                        target,
+                        targetCenterXZ,
+                        targetRig,
+                        out contactWorldXZ,
+                        whips,
+                        whipMasks,
+                        whipRootIdx))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void SweepAndResolveMeleeSpriteContacts(
+            BonePartWeaponGroup grp,
+            GiantPartAttackDef atk,
+            Pawn caster,
+            float sampleTickStart,
+            float sampleTickEnd,
+            float meleeDmgFactor)
+        {
+            if (caster?.Map == null || atk?.damageDef == null || rigComp?.RigDef == null)
             {
                 return;
             }
 
-            float finalDamage = Mathf.Max(1f, atk.power * meleeDmgFactor);
-            float primaryArmorPen = ResolveEffectivePartMeleeArmorPenetration(caster, atk.armorPenetration);
-            ApplySinglePartMeleeDamage(caster, primaryVictim, atk.damageDef, finalDamage, primaryArmorPen, strikeAngle, strikeWorld, victimWorld, atk.stunTicks, atk.knockbackDistance);
-
-            // Optional close-quarters cleave (uses exact vanilla melee hit/dodge roll; strictly zero melee VFX)
-            if (atk.cleaveRadius > 0.25f && atk.cleaveDamageFactor > 0.05f)
+            float a = Mathf.Min(sampleTickStart, sampleTickEnd);
+            float b = Mathf.Max(sampleTickStart, sampleTickEnd);
+            int steps = ComputeAdaptiveSweepSteps(grp, atk, a, b);
+            for (int s = 1; s <= steps; s++)
             {
-                Vector2 spinAnchorXZ = isFullHullSpin ? ResolveRangeAnchorWorldXZ(strikeOriginXZ, atk, grp) : impactXZ;
-                IntVec3 cleaveCenter = new Vector3(spinAnchorXZ.x, 0f, spinAnchorXZ.y).ToIntVec3();
-                float effectiveCleaveRadius = isFullHullSpin ? Mathf.Max(atk.cleaveRadius, atk.range + 1.5f) : atk.cleaveRadius;
-                if (cleaveCenter.InBounds(map))
+                float t = steps == 1 ? b : Mathf.Lerp(a, b, s / (float)steps);
+                if (SolveStrikeWorldPosesAtSampleTick(grp, atk, t, strikeWorldPoseScratch))
                 {
-                    float cleaveDmg = Mathf.Max(1f, finalDamage * atk.cleaveDamageFactor);
-                    float cleaveArmorPen = ResolveEffectivePartMeleeArmorPenetration(caster, atk.armorPenetration * 0.85f);
-                    int hitExtra = 0;
-                    foreach (Thing extra in GenRadial.RadialDistinctThingsAround(cleaveCenter, map, effectiveCleaveRadius, useCenter: true))
+                    ResolveMeleeSpriteContactsAtWorldPoses(grp, atk, caster, strikeWorldPoseScratch, meleeDmgFactor);
+                }
+            }
+        }
+
+        public bool SolveStrikeWorldPosesAtSampleTick(
+            BonePartWeaponGroup targetGrp,
+            GiantPartAttackDef targetAtk,
+            float sampleTick,
+            BoneWorldPose[] outWorldPoses)
+        {
+            GiantRigDef rig = rigComp?.RigDef;
+            if (rig == null || outWorldPoses == null)
+            {
+                return false;
+            }
+
+            BoneNodeDef[] nodes = rig.SortedNodes;
+            int count = nodes.Length;
+            if (outWorldPoses.Length < count)
+            {
+                return false;
+            }
+            if (strikeLocalPoseScratch.Length < count)
+            {
+                strikeLocalPoseScratch = new BoneLocalPose[count];
+            }
+
+            rigComp.CopyPreSteeringBaseLocalPoses(strikeLocalPoseScratch.AsSpan(0, count));
+            ApplyLayeredPartAnimationsCore(
+                rig,
+                rigComp.IsLocomotingForLayeredAnim,
+                strikeLocalPoseScratch,
+                targetGrp,
+                targetAtk,
+                sampleTick);
+
+            rigComp.GetLivePartMaskAndHealth(out ReadOnlySpan<bool> missingSpan, out _);
+            if (!HasActiveFullHullSpinClip())
+            {
+                rigComp.SteeringRuntime?.ApplyCurrentOffsetsReadOnly(rig, strikeLocalPoseScratch.AsSpan(0, count), missingSpan);
+            }
+
+            Vector3 simPos = rigComp.Pawn != null ? CompGiantRig.GetSimTickPos(rigComp.Pawn) : Vector3.zero;
+            Vector2 rootXZ = new Vector2(simPos.x, simPos.z);
+            SkeletalKinematics.SolveWorldPoses(
+                rig,
+                rootXZ,
+                rigComp.CurrentHeadingDeg,
+                strikeLocalPoseScratch.AsSpan(0, count),
+                missingSpan,
+                outWorldPoses.AsSpan(0, count),
+                1f,
+                rigComp.ActiveBoneSectorsSpan,
+                -1,
+                rigComp.ActiveTurretRecoilOffsetsSpan);
+            return true;
+        }
+
+        private void ResolveMeleeSpriteContactsAtWorldPoses(
+            BonePartWeaponGroup grp,
+            GiantPartAttackDef atk,
+            Pawn caster,
+            BoneWorldPose[] worldPoses,
+            float meleeDmgFactor)
+        {
+            Map map = caster.Map;
+            GiantRigDef rig = rigComp?.RigDef;
+            if (map == null || rig == null || atk?.damageDef == null)
+            {
+                return;
+            }
+
+            rigComp.EnsureAlphaMasksLoaded();
+            ReadOnlySpan<TextureAlphaMask> masks = rigComp.AlphaMasksSpan;
+            ReadOnlySpan<SoftWhipRibbonSnapshot> whips = rigComp.SoftWhipSnapshotsSpan;
+            ReadOnlySpan<TextureAlphaMask> whipMasks = rigComp.SoftWhipAlphaMasksSpan;
+
+            bool isFullHullSpin = atk.attackAnim != null && atk.attackAnim.coupledBodyMotionFactor >= 0.99f;
+            int[] boneIndices = isFullHullSpin ? allNonCoreBoneIndices : grp.StrikeWeaponBoneIndices;
+            Vector2 fallbackStrikeUV = atk.ResolveStrikeUV(grp.Bone.textureResolution);
+            int whipRootIdx = atk.useSoftWhipTip ? grp.BoneIndex : -1;
+
+            if (!TryComputeWeaponWorldBoundsXZ(
+                    rig,
+                    worldPoses,
+                    masks,
+                    boneIndices,
+                    whips,
+                    whipRootIdx,
+                    out float wMinX,
+                    out float wMaxX,
+                    out float wMinZ,
+                    out float wMaxZ))
+            {
+                return;
+            }
+
+            // Gather candidate targets overlapping the weapon's active world AABB (zero GenRadial enumerator allocations)
+            meleeContactCandidatesScratch.Clear();
+            meleeContactCandidateIdSet.Clear();
+
+            Thing primaryTarget = grp.CurrentTarget.HasThing ? grp.CurrentTarget.Thing : null;
+            if (primaryTarget != null && primaryTarget != caster && !primaryTarget.Destroyed && primaryTarget.Spawned && primaryTarget.Map == map)
+            {
+                if (!(primaryTarget is Pawn pp && pp.Dead))
+                {
+                    meleeContactCandidatesScratch.Add(primaryTarget);
+                    meleeContactCandidateIdSet.Add(primaryTarget.thingIDNumber);
+                }
+            }
+
+            if (HasValidForcedTarget() && forcedTarget.HasThing)
+            {
+                Thing ft = forcedTarget.Thing;
+                if (ft != null && ft != caster && !ft.Destroyed && ft.Spawned && ft.Map == map && meleeContactCandidateIdSet.Add(ft.thingIDNumber))
+                {
+                    if (!(ft is Pawn fp && fp.Dead))
                     {
-                        if (extra == null || extra == caster || extra == primaryVictim || extra.Destroyed || !extra.Spawned)
+                        meleeContactCandidatesScratch.Add(ft);
+                    }
+                }
+            }
+
+            int minCX = Mathf.Max(0, Mathf.FloorToInt(wMinX - 0.75f));
+            int maxCX = Mathf.Min(map.Size.x - 1, Mathf.CeilToInt(wMaxX + 0.75f));
+            int minCZ = Mathf.Max(0, Mathf.FloorToInt(wMinZ - 0.75f));
+            int maxCZ = Mathf.Min(map.Size.z - 1, Mathf.CeilToInt(wMaxZ + 0.75f));
+            for (int cz = minCZ; cz <= maxCZ; cz++)
+            {
+                for (int cx = minCX; cx <= maxCX; cx++)
+                {
+                    List<Thing> cellThings = map.thingGrid.ThingsListAtFast(new IntVec3(cx, 0, cz));
+                    for (int t = 0; t < cellThings.Count; t++)
+                    {
+                        Thing cand = cellThings[t];
+                        if (cand == null || cand == caster || cand.Destroyed || !cand.Spawned || !meleeContactCandidateIdSet.Add(cand.thingIDNumber))
                         {
                             continue;
                         }
-                        if (extra is Pawn ep && !ep.Dead && caster.HostileTo(ep))
+                        if (cand is Pawn cp)
                         {
-                            if (GiantFlightUtility.ShouldBlockMeleeAgainstAirborneTarget(caster, ep))
+                            if (cp.Dead || !IsValidHostileThing(caster, cp))
                             {
                                 continue;
                             }
-                            if (isFullHullSpin && MeasureDistanceFromPartToTarget(strikeOriginXZ, atk, grp, ep, out _) > atk.range + maxStrikeSlack)
+                            meleeContactCandidatesScratch.Add(cand);
+                        }
+                        else if (IsValidHostileThing(caster, cand))
+                        {
+                            meleeContactCandidatesScratch.Add(cand);
+                        }
+                    }
+                }
+            }
+
+            // Also include any hostile Giant targets whose hull center is outside the weapon AABB while outstretched hitCells intersect it
+            for (int i = 0; i < cachedHostileCandidates.Count; i++)
+            {
+                Thing cand = cachedHostileCandidates[i];
+                if (cand == null || cand == caster || cand.Destroyed || !cand.Spawned || cand.Map != map || !(cand is Pawn gp) || gp.Dead)
+                {
+                    continue;
+                }
+                if (GiantFastLookup.TryGetRig(gp) is CompGiantRig gRig && meleeContactCandidateIdSet.Add(cand.thingIDNumber))
+                {
+                    CellRect hb = gRig.Footprint.tightHitBounds;
+                    if (wMaxX >= hb.minX - 0.5f && wMinX <= hb.maxX + 1.5f && wMaxZ >= hb.minZ - 0.5f && wMinZ <= hb.maxZ + 1.5f)
+                    {
+                        meleeContactCandidatesScratch.Add(cand);
+                    }
+                }
+            }
+
+            if (meleeContactCandidatesScratch.Count == 0)
+            {
+                return;
+            }
+
+            Vector2 strikeOriginXZ = (uint)grp.BoneIndex < (uint)worldPoses.Length && worldPoses[grp.BoneIndex].visible
+                ? worldPoses[grp.BoneIndex].jointWorldXZ
+                : new Vector2(caster.DrawPos.x, caster.DrawPos.z);
+            float finalDamage = Mathf.Max(1f, atk.power * meleeDmgFactor);
+            float primaryArmorPen = ResolveEffectivePartMeleeArmorPenetration(caster, atk.armorPenetration);
+            int maxExtraTargets = atk.cleaveRadius > 0.25f ? 4 : 2;
+
+            for (int i = 0; i < meleeContactCandidatesScratch.Count; i++)
+            {
+                Thing victim = meleeContactCandidatesScratch[i];
+                if (victim == null || victim.Destroyed || !victim.Spawned || victim.Map != map)
+                {
+                    continue;
+                }
+                if (victim is Pawn vpDead && vpDead.Dead)
+                {
+                    continue;
+                }
+                if (grp.StruckTargetIdsThisSwing.Contains(victim.thingIDNumber))
+                {
+                    continue;
+                }
+                if (GiantFlightUtility.ShouldBlockMeleeAgainstAirborneTarget(caster, victim) ||
+                    !GiantFlightUtility.CanAirborneAttackerMeleeTarget(rigComp, atk, victim))
+                {
+                    continue;
+                }
+
+                bool isIntendedPrimary = victim == primaryTarget;
+                if (!isIntendedPrimary && grp.PrimaryStrikeDamageDealtThisSwing && grp.ExtraTargetsHitThisSwing >= maxExtraTargets)
+                {
+                    continue;
+                }
+
+                CompGiantRig victimRig = GiantFastLookup.TryGetRig(victim as Pawn);
+                Vector3 vSim = victim is Pawn vp ? CompGiantRig.GetSimTickPos(vp) : victim.DrawPos;
+                Vector2 vCenterXZ = new Vector2(vSim.x, vSim.z);
+
+                if (!TryTestWeaponSpriteOverlapTarget(
+                        rig,
+                        worldPoses,
+                        masks,
+                        boneIndices,
+                        fallbackStrikeUV,
+                        victim,
+                        vCenterXZ,
+                        victimRig,
+                        out Vector2 contactXZ,
+                        whips,
+                        whipMasks,
+                        whipRootIdx))
+                {
+                    continue;
+                }
+
+                if (atk.requireLineOfSight && !HasMeleeLineOfSightToTarget(caster, strikeOriginXZ, contactXZ, victim, map))
+                {
+                    continue;
+                }
+
+                // Physical sprite contact confirmed: mark target as resolved for this swing so it rolls dodge at most once!
+                grp.StruckTargetIdsThisSwing.Add(victim.thingIDNumber);
+                TotalMeleeSpriteContacts++;
+                int nowTick = Current.Game?.tickManager?.TicksGame ?? 0;
+
+                // Attack hit is 100% guaranteed on sprite contact (zero attacker self-miss); ONLY target dodge is rolled.
+                if (!RollSpriteContactMeleeDodge(caster, victim, map, atk.soundMiss, out _))
+                {
+                    TotalMeleeTargetDodges++;
+                    RecordMeleeDebugContact(nowTick, victim.thingIDNumber, strikeOriginXZ, contactXZ, vCenterXZ, dodged: true, damage: 0f);
+                    continue;
+                }
+
+                bool dealFullPrimaryDamage = isIntendedPrimary || !grp.PrimaryStrikeDamageDealtThisSwing;
+                float dmg = dealFullPrimaryDamage
+                    ? finalDamage
+                    : Mathf.Max(1f, finalDamage * Mathf.Clamp(atk.cleaveDamageFactor > 0.05f ? atk.cleaveDamageFactor : 0.60f, 0.25f, 1.0f));
+                float ap = dealFullPrimaryDamage
+                    ? primaryArmorPen
+                    : ResolveEffectivePartMeleeArmorPenetration(caster, atk.armorPenetration * 0.85f);
+                int stun = dealFullPrimaryDamage ? atk.stunTicks : atk.stunTicks / 2;
+                float knockback = dealFullPrimaryDamage ? atk.knockbackDistance : atk.knockbackDistance * 0.65f;
+
+                TotalMeleeHitsLanded++;
+                RecordMeleeDebugContact(nowTick, victim.thingIDNumber, strikeOriginXZ, contactXZ, vCenterXZ, dodged: false, damage: dmg);
+
+                Vector3 strikeWorld = new Vector3(strikeOriginXZ.x, caster.DrawPos.y, strikeOriginXZ.y);
+                Vector3 victimWorld = new Vector3(contactXZ.x, victim.DrawPos.y, contactXZ.y);
+                if (isFullHullSpin && atk.burstShotCount > 1 && victimRig != null && victim is Pawn spinVictimPawn)
+                {
+                    Vector3 victimCenter = CompGiantRig.GetSimTickPos(spinVictimPawn);
+                    victimCenter.y = victim.DrawPos.y;
+                    float vRad = victimRig.CurrentHeadingDeg * Mathf.Deg2Rad;
+                    Vector3 victimFwd = new Vector3(Mathf.Sin(vRad), 0f, Mathf.Cos(vRad));
+                    Vector3 victimRight = new Vector3(victimFwd.z, 0f, -victimFwd.x);
+                    switch (grp.TotalShotsOrStrikesFired & 3)
+                    {
+                        case 0:
+                            strikeWorld = victimCenter - victimRight * 9.0f;
+                            victimWorld = victimCenter - victimRight * 2.0f;
+                            break;
+                        case 1:
+                            strikeWorld = victimCenter - victimFwd * 0.55f + victimRight * 0.15f;
+                            victimWorld = victimCenter - victimFwd * 0.35f;
+                            break;
+                        case 2:
+                            strikeWorld = victimCenter + victimRight * 9.0f;
+                            victimWorld = victimCenter + victimRight * 2.0f;
+                            break;
+                        default:
+                            strikeWorld = victimCenter - victimFwd * 8.5f;
+                            victimWorld = victimCenter - victimFwd * 2.8f;
+                            break;
+                    }
+                    strikeWorld.y = caster.DrawPos.y;
+                }
+
+                Vector3 dir = victimWorld - strikeWorld;
+                dir.y = 0f;
+                float strikeAngle = dir.sqrMagnitude > 1e-4f
+                    ? Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg
+                    : rigComp.CurrentHeadingDeg;
+
+                ApplySinglePartMeleeDamage(caster, victim, atk.damageDef, dmg, ap, strikeAngle, strikeWorld, victimWorld, stun, knockback);
+
+                if (dealFullPrimaryDamage)
+                {
+                    grp.PrimaryStrikeDamageDealtThisSwing = true;
+                }
+                else
+                {
+                    grp.ExtraTargetsHitThisSwing++;
+                }
+
+                if (!grp.PlayedHitSoundThisSwing)
+                {
+                    grp.PlayedHitSoundThisSwing = true;
+                    IntVec3 soundCell = victim.Position.InBounds(map) ? victim.Position : caster.Position;
+                    if (victim is Pawn)
+                    {
+                        SoundDef hitPawnSnd = atk.soundHitPawn
+                            ?? (atk.damageDef == DamageDefOf.Blunt
+                                ? DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidBash_HitPawn")
+                                : DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidSlash_HitPawn"));
+                        hitPawnSnd?.PlayOneShot(new TargetInfo(soundCell, map));
+                    }
+                    else
+                    {
+                        SoundDef hitBldgSnd = atk.soundHitBuilding
+                            ?? DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidBash_HitBuilding");
+                        hitBldgSnd?.PlayOneShot(new TargetInfo(soundCell, map));
+                    }
+                }
+            }
+        }
+
+        private static bool HasMeleeLineOfSightToTarget(
+            Pawn caster,
+            Vector2 strikeOriginXZ,
+            Vector2 contactXZ,
+            Thing target,
+            Map map)
+        {
+            IntVec3 srcCell = new Vector3(strikeOriginXZ.x, 0f, strikeOriginXZ.y).ToIntVec3();
+            if (!srcCell.InBounds(map))
+            {
+                srcCell = caster.Position;
+            }
+            IntVec3 dstCell = new Vector3(contactXZ.x, 0f, contactXZ.y).ToIntVec3();
+            if (!dstCell.InBounds(map))
+            {
+                dstCell = target.Position;
+            }
+
+            bool bodySeesTarget = GenSight.LineOfSightToThing(caster.Position, target, map, skipFirstCell: true)
+                || (caster.Position != dstCell && GenSight.LineOfSight(caster.Position, dstCell, map, skipFirstCell: true))
+                || caster.Position == dstCell;
+            if (bodySeesTarget)
+            {
+                return true;
+            }
+
+            bool bodyReachesPartOrigin = caster.Position == srcCell
+                || GenSight.LineOfSight(caster.Position, srcCell, map, skipFirstCell: true);
+            bool partOriginSeesTarget = srcCell == dstCell
+                || GenSight.LineOfSightToThing(srcCell, target, map, skipFirstCell: true)
+                || GenSight.LineOfSight(srcCell, dstCell, map, skipFirstCell: true);
+            return bodyReachesPartOrigin && partOriginSeesTarget;
+        }
+
+        private static bool TryComputeWeaponWorldBoundsXZ(
+            GiantRigDef rig,
+            ReadOnlySpan<BoneWorldPose> worldPoses,
+            ReadOnlySpan<TextureAlphaMask> masks,
+            ReadOnlySpan<int> boneIndices,
+            ReadOnlySpan<SoftWhipRibbonSnapshot> whips,
+            int softWhipRootBoneIndex,
+            out float minX,
+            out float maxX,
+            out float minZ,
+            out float maxZ)
+        {
+            minX = float.MaxValue;
+            maxX = float.MinValue;
+            minZ = float.MaxValue;
+            maxZ = float.MinValue;
+            bool any = false;
+
+            if (softWhipRootBoneIndex >= 0 && rig.softWhips != null && !whips.IsEmpty)
+            {
+                for (int s = 0; s < rig.softWhips.Count && s < whips.Length; s++)
+                {
+                    SoftWhipDef wDef = rig.softWhips[s];
+                    SoftWhipRibbonSnapshot snap = whips[s];
+                    if (wDef == null || wDef.resolvedRootBoneIndex != softWhipRootBoneIndex || snap == null || !snap.visible || snap.stripLeftLocalXZ == null)
+                    {
+                        continue;
+                    }
+                    Vector2 root = snap.rootWorldXZ;
+                    for (int k = 0; k < snap.stripLeftLocalXZ.Length; k++)
+                    {
+                        Vector2 lw = root + snap.stripLeftLocalXZ[k];
+                        Vector2 rw = root + snap.stripRightLocalXZ[k];
+                        if (lw.x < minX) minX = lw.x;
+                        if (lw.x > maxX) maxX = lw.x;
+                        if (rw.x < minX) minX = rw.x;
+                        if (rw.x > maxX) maxX = rw.x;
+                        if (lw.y < minZ) minZ = lw.y;
+                        if (lw.y > maxZ) maxZ = lw.y;
+                        if (rw.y < minZ) minZ = rw.y;
+                        if (rw.y > maxZ) maxZ = rw.y;
+                        any = true;
+                    }
+                }
+                return any;
+            }
+
+            for (int i = 0; i < boneIndices.Length; i++)
+            {
+                int bIdx = boneIndices[i];
+                if ((uint)bIdx >= (uint)worldPoses.Length)
+                {
+                    continue;
+                }
+                ref readonly BoneWorldPose pose = ref worldPoses[bIdx];
+                if (!pose.visible)
+                {
+                    continue;
+                }
+                TextureAlphaMask mask = (uint)bIdx < masks.Length ? masks[bIdx] : null;
+                float u0 = mask != null && mask.HasAnyOpaquePixels ? mask.minU : 0f;
+                float u1 = mask != null && mask.HasAnyOpaquePixels ? mask.maxU : 1f;
+                float v0 = mask != null && mask.HasAnyOpaquePixels ? mask.minV : 0f;
+                float v1 = mask != null && mask.HasAnyOpaquePixels ? mask.maxV : 1f;
+                Vector2 c0 = pose.UVToWorldXZ(u0, v0);
+                Vector2 c1 = pose.UVToWorldXZ(u1, v0);
+                Vector2 c2 = pose.UVToWorldXZ(u1, v1);
+                Vector2 c3 = pose.UVToWorldXZ(u0, v1);
+                float bx0 = Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x));
+                float bx1 = Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x));
+                float bz0 = Mathf.Min(Mathf.Min(c0.y, c1.y), Mathf.Min(c2.y, c3.y));
+                float bz1 = Mathf.Max(Mathf.Max(c0.y, c1.y), Mathf.Max(c2.y, c3.y));
+                if (bx0 < minX) minX = bx0;
+                if (bx1 > maxX) maxX = bx1;
+                if (bz0 < minZ) minZ = bz0;
+                if (bz1 > maxZ) maxZ = bz1;
+                any = true;
+            }
+            return any;
+        }
+
+        /// <summary>
+        /// Exact physical sprite-overlap hit test between the attacking limb's opaque alpha-mask pixels
+        /// (or soft-whip ribbon) and a target's physical body (0.42-cell disc for 1x1 pawns, pixel-accurate
+        /// HitCells/alpha-mask for target giants, or OccupiedRect for buildings).
+        /// </summary>
+        public static bool TryTestWeaponSpriteOverlapTarget(
+            GiantRigDef attackerRig,
+            ReadOnlySpan<BoneWorldPose> attackerWorldPoses,
+            ReadOnlySpan<TextureAlphaMask> attackerMasks,
+            ReadOnlySpan<int> weaponBoneIndices,
+            Vector2 fallbackStrikeUV,
+            Thing target,
+            Vector2 targetCenterXZ,
+            CompGiantRig targetRig,
+            out Vector2 contactWorldXZ,
+            ReadOnlySpan<SoftWhipRibbonSnapshot> attackerWhips = default,
+            ReadOnlySpan<TextureAlphaMask> attackerWhipMasks = default,
+            int softWhipRootBoneIndex = -1)
+        {
+            contactWorldXZ = targetCenterXZ;
+            if (attackerRig == null)
+            {
+                return false;
+            }
+
+            bool isSmallPawn = targetRig == null
+                && (target == null || (target is Pawn && (target.def == null || (target.def.size.x <= 1 && target.def.size.z <= 1))));
+
+            if (softWhipRootBoneIndex >= 0 && attackerRig.softWhips != null && !attackerWhips.IsEmpty)
+            {
+                for (int s = 0; s < attackerRig.softWhips.Count && s < attackerWhips.Length; s++)
+                {
+                    SoftWhipDef wDef = attackerRig.softWhips[s];
+                    SoftWhipRibbonSnapshot snap = attackerWhips[s];
+                    TextureAlphaMask wMask = (uint)s < (uint)attackerWhipMasks.Length ? attackerWhipMasks[s] : null;
+                    if (wDef == null
+                        || wDef.resolvedRootBoneIndex != softWhipRootBoneIndex
+                        || snap == null
+                        || !snap.visible
+                        || snap.stripLeftLocalXZ == null
+                        || snap.stripLeftLocalXZ.Length < 2
+                        || wMask == null
+                        || !wMask.HasAnyOpaquePixels)
+                    {
+                        continue;
+                    }
+
+                    Vector2 root = snap.rootWorldXZ;
+                    int quadCount = snap.stripLeftLocalXZ.Length - 1;
+                    for (int k = 0; k < quadCount; k++)
+                    {
+                        Vector2 a = root + snap.stripLeftLocalXZ[k];
+                        Vector2 bPt = root + snap.stripLeftLocalXZ[k + 1];
+                        Vector2 c = root + snap.stripRightLocalXZ[k + 1];
+                        Vector2 d = root + snap.stripRightLocalXZ[k];
+                        float qMinX = Mathf.Min(Mathf.Min(a.x, bPt.x), Mathf.Min(c.x, d.x));
+                        float qMaxX = Mathf.Max(Mathf.Max(a.x, bPt.x), Mathf.Max(c.x, d.x));
+                        float qMinZ = Mathf.Min(Mathf.Min(a.y, bPt.y), Mathf.Min(c.y, d.y));
+                        float qMaxZ = Mathf.Max(Mathf.Max(a.y, bPt.y), Mathf.Max(c.y, d.y));
+
+                        if (isSmallPawn)
+                        {
+                            const float r = PawnSpriteContactRadius;
+                            if (targetCenterXZ.x + r < qMinX || targetCenterXZ.x - r > qMaxX ||
+                                targetCenterXZ.y + r < qMinZ || targetCenterXZ.y - r > qMaxZ)
                             {
                                 continue;
                             }
-                            if (atk.independentOverlay && !CanPartAttackReachAndSeeTarget(grp, atk, ep, checkSector: true, extraRangeSlack: 0.6f))
+                            const float step = (2f * r) / 6f;
+                            const float rSq = r * r + 1e-5f;
+                            for (int iz = 0; iz <= 6; iz++)
+                            {
+                                float dz = -r + iz * step;
+                                for (int ix = 0; ix <= 6; ix++)
+                                {
+                                    float dx = -r + ix * step;
+                                    if (dx * dx + dz * dz > rSq)
+                                    {
+                                        continue;
+                                    }
+                                    Vector2 pt = new Vector2(targetCenterXZ.x + dx, targetCenterXZ.y + dz);
+                                    if (GiantFootprintData.TryQuadWorldToUV(pt, a, bPt, c, d, snap.vCoords[k], snap.vCoords[k + 1], out float u, out float v) &&
+                                        wMask.IsOpaqueUV(u, v))
+                                    {
+                                        contactWorldXZ = pt;
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                        else if (targetRig != null)
+                        {
+                            CellRect hb = targetRig.Footprint.tightHitBounds;
+                            int minCX = Mathf.Max(hb.minX, Mathf.FloorToInt(qMinX));
+                            int maxCX = Mathf.Min(hb.maxX, Mathf.FloorToInt(qMaxX));
+                            int minCZ = Mathf.Max(hb.minZ, Mathf.FloorToInt(qMinZ));
+                            int maxCZ = Mathf.Min(hb.maxZ, Mathf.FloorToInt(qMaxZ));
+                            ReadOnlySpan<TextureAlphaMask> tMasks = targetRig.AlphaMasksSpan;
+                            ReadOnlySpan<TextureAlphaMask> tWhipMasks = targetRig.SoftWhipAlphaMasksSpan;
+                            for (int cz = minCZ; cz <= maxCZ; cz++)
+                            {
+                                for (int cx = minCX; cx <= maxCX; cx++)
+                                {
+                                    if (!targetRig.Footprint.hitCellSet.Contains(new IntVec3(cx, 0, cz)))
+                                    {
+                                        continue;
+                                    }
+                                    for (int sz = 0; sz < 4; sz++)
+                                    {
+                                        for (int sx = 0; sx < 4; sx++)
+                                        {
+                                            Vector2 pt = new Vector2(cx + 0.125f + sx * 0.25f, cz + 0.125f + sz * 0.25f);
+                                            if (GiantFootprintData.TryQuadWorldToUV(pt, a, bPt, c, d, snap.vCoords[k], snap.vCoords[k + 1], out float u, out float v) &&
+                                                wMask.IsOpaqueUV(u, v) &&
+                                                (tMasks.IsEmpty || targetRig.Footprint.TryHitTestPoint(targetRig.RigDef, tMasks, new Vector3(pt.x, 0f, pt.y), out _, tWhipMasks)))
+                                            {
+                                                contactWorldXZ = pt;
+                                                return true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+
+            for (int i = 0; i < weaponBoneIndices.Length; i++)
+            {
+                int bIdx = weaponBoneIndices[i];
+                if ((uint)bIdx >= (uint)attackerWorldPoses.Length)
+                {
+                    continue;
+                }
+                ref readonly BoneWorldPose pose = ref attackerWorldPoses[bIdx];
+                if (!pose.visible)
+                {
+                    continue;
+                }
+
+                TextureAlphaMask mask = (uint)bIdx < attackerMasks.Length ? attackerMasks[bIdx] : null;
+                if (mask == null)
+                {
+                    Vector2 tipXZ = pose.UVToWorldXZ(fallbackStrikeUV.x, fallbackStrikeUV.y);
+                    if (MeasurePointDistanceToTargetVisualFlesh(tipXZ, target, targetRig) <= 0.08f)
+                    {
+                        contactWorldXZ = tipXZ;
+                        return true;
+                    }
+                    continue;
+                }
+                if (!mask.HasAnyOpaquePixels)
+                {
+                    continue;
+                }
+
+                Vector2 c0 = pose.UVToWorldXZ(mask.minU, mask.minV);
+                Vector2 c1 = pose.UVToWorldXZ(mask.maxU, mask.minV);
+                Vector2 c2 = pose.UVToWorldXZ(mask.maxU, mask.maxV);
+                Vector2 c3 = pose.UVToWorldXZ(mask.minU, mask.maxV);
+                float bMinX = Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x));
+                float bMaxX = Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x));
+                float bMinZ = Mathf.Min(Mathf.Min(c0.y, c1.y), Mathf.Min(c2.y, c3.y));
+                float bMaxZ = Mathf.Max(Mathf.Max(c0.y, c1.y), Mathf.Max(c2.y, c3.y));
+
+                if (targetRig != null)
+                {
+                    CellRect hb = targetRig.Footprint.tightHitBounds;
+                    if (bMaxX < hb.minX || bMinX > hb.maxX + 1f || bMaxZ < hb.minZ || bMinZ > hb.maxZ + 1f)
+                    {
+                        continue;
+                    }
+                    int minCX = Mathf.Max(hb.minX, Mathf.FloorToInt(bMinX));
+                    int maxCX = Mathf.Min(hb.maxX, Mathf.FloorToInt(bMaxX));
+                    int minCZ = Mathf.Max(hb.minZ, Mathf.FloorToInt(bMinZ));
+                    int maxCZ = Mathf.Min(hb.maxZ, Mathf.FloorToInt(bMaxZ));
+                    if (minCX > maxCX || minCZ > maxCZ)
+                    {
+                        continue;
+                    }
+
+                    targetRig.EnsureAlphaMasksLoaded();
+                    ReadOnlySpan<TextureAlphaMask> tMasks = targetRig.AlphaMasksSpan;
+                    ReadOnlySpan<TextureAlphaMask> tWhipMasks = targetRig.SoftWhipAlphaMasksSpan;
+
+                    pose.ComputeWorldToUVAffineAt(
+                        minCX + 0.125f,
+                        minCZ + 0.125f,
+                        out float originU,
+                        out float originV,
+                        out float duCellX,
+                        out float dvCellX,
+                        out float duCellZ,
+                        out float dvCellZ);
+                    float duStepX = 0.25f * duCellX;
+                    float dvStepX = 0.25f * dvCellX;
+                    float duStepZ = 0.25f * duCellZ;
+                    float dvStepZ = 0.25f * dvCellZ;
+                    float spanUX = 3f * duStepX;
+                    float spanUZ = 3f * duStepZ;
+                    float spanVX = 3f * dvStepX;
+                    float spanVZ = 3f * dvStepZ;
+                    float uMinOff = (spanUX < 0f ? spanUX : 0f) + (spanUZ < 0f ? spanUZ : 0f);
+                    float uMaxOff = (spanUX > 0f ? spanUX : 0f) + (spanUZ > 0f ? spanUZ : 0f);
+                    float vMinOff = (spanVX < 0f ? spanVX : 0f) + (spanVZ < 0f ? spanVZ : 0f);
+                    float vMaxOff = (spanVX > 0f ? spanVX : 0f) + (spanVZ > 0f ? spanVZ : 0f);
+
+                    for (int cz = minCZ; cz <= maxCZ; cz++)
+                    {
+                        int dzCells = cz - minCZ;
+                        float rowStartU = originU + dzCells * duCellZ;
+                        float rowStartV = originV + dzCells * dvCellZ;
+                        for (int cx = minCX; cx <= maxCX; cx++)
+                        {
+                            if (!targetRig.Footprint.hitCellSet.Contains(new IntVec3(cx, 0, cz)))
                             {
                                 continue;
                             }
-                            if (!RollVanillaMeleeHit(caster, ep, cockpitAccuracyMult, map, atk.soundMiss, out _))
+                            int dxCells = cx - minCX;
+                            float cellU = rowStartU + dxCells * duCellX;
+                            float cellV = rowStartV + dxCells * dvCellX;
+                            if (mask.ClassifyUVRect(cellU + uMinOff, cellU + uMaxOff, cellV + vMinOff, cellV + vMaxOff) == 0)
                             {
                                 continue;
                             }
-                            ApplySinglePartMeleeDamage(caster, ep, atk.damageDef, cleaveDmg, cleaveArmorPen, strikeAngle, strikeWorld, ep.DrawPos, atk.stunTicks / 2, atk.knockbackDistance * 0.6f);
-                            hitExtra++;
-                            if (hitExtra >= 4)
+                            for (int iz = 0; iz < 4; iz++)
                             {
-                                break;
+                                float su = cellU + iz * duStepZ;
+                                float sv = cellV + iz * dvStepZ;
+                                float wz = cz + 0.125f + iz * 0.25f;
+                                for (int ix = 0; ix < 4; ix++)
+                                {
+                                    float u = su + ix * duStepX;
+                                    float v = sv + ix * dvStepX;
+                                    if (mask.IsOpaqueUV(u, v))
+                                    {
+                                        float wx = cx + 0.125f + ix * 0.25f;
+                                        if (tMasks.IsEmpty || targetRig.Footprint.TryHitTestPoint(targetRig.RigDef, tMasks, new Vector3(wx, 0f, wz), out _, tWhipMasks))
+                                        {
+                                            contactWorldXZ = new Vector2(wx, wz);
+                                            return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (isSmallPawn)
+                {
+                    const float r = PawnSpriteContactRadius;
+                    if (targetCenterXZ.x + r < bMinX || targetCenterXZ.x - r > bMaxX ||
+                        targetCenterXZ.y + r < bMinZ || targetCenterXZ.y - r > bMaxZ)
+                    {
+                        continue;
+                    }
+
+                    const int gridN = 6;
+                    const float step = (2f * r) / gridN;
+                    pose.ComputeWorldToUVAffineAt(
+                        targetCenterXZ.x - r,
+                        targetCenterXZ.y - r,
+                        out float originU,
+                        out float originV,
+                        out float duCellX,
+                        out float dvCellX,
+                        out float duCellZ,
+                        out float dvCellZ);
+
+                    float spanUX = (2f * r) * duCellX;
+                    float spanUZ = (2f * r) * duCellZ;
+                    float spanVX = (2f * r) * dvCellX;
+                    float spanVZ = (2f * r) * dvCellZ;
+                    float uMin = originU + (spanUX < 0f ? spanUX : 0f) + (spanUZ < 0f ? spanUZ : 0f);
+                    float uMax = originU + (spanUX > 0f ? spanUX : 0f) + (spanUZ > 0f ? spanUZ : 0f);
+                    float vMin = originV + (spanVX < 0f ? spanVX : 0f) + (spanVZ < 0f ? spanVZ : 0f);
+                    float vMax = originV + (spanVX > 0f ? spanVX : 0f) + (spanVZ > 0f ? spanVZ : 0f);
+                    if (mask.ClassifyUVRect(uMin, uMax, vMin, vMax) == 0)
+                    {
+                        continue;
+                    }
+
+                    float duStepX = step * duCellX;
+                    float dvStepX = step * dvCellX;
+                    float duStepZ = step * duCellZ;
+                    float dvStepZ = step * dvCellZ;
+                    const float rSq = r * r + 1e-5f;
+
+                    bool anyOpaque = false;
+                    float bestDistSq = float.MaxValue;
+                    Vector2 bestPt = targetCenterXZ;
+
+                    for (int iz = 0; iz <= gridN; iz++)
+                    {
+                        float dz = -r + iz * step;
+                        float rowU = originU + iz * duStepZ;
+                        float rowV = originV + iz * dvStepZ;
+                        for (int ix = 0; ix <= gridN; ix++)
+                        {
+                            float dx = -r + ix * step;
+                            float dSq = dx * dx + dz * dz;
+                            if (dSq > rSq)
+                            {
+                                continue;
+                            }
+                            float u = rowU + ix * duStepX;
+                            float v = rowV + ix * dvStepX;
+                            if (mask.IsOpaqueUV(u, v))
+                            {
+                                anyOpaque = true;
+                                if (dSq < bestDistSq)
+                                {
+                                    bestDistSq = dSq;
+                                    bestPt = new Vector2(targetCenterXZ.x + dx, targetCenterXZ.y + dz);
+                                }
+                            }
+                        }
+                    }
+
+                    if (anyOpaque)
+                    {
+                        contactWorldXZ = bestPt;
+                        return true;
+                    }
+                }
+                else
+                {
+                    CellRect rect = target.OccupiedRect();
+                    float rMinX = rect.minX - 0.08f;
+                    float rMaxX = rect.maxX + 1.08f;
+                    float rMinZ = rect.minZ - 0.08f;
+                    float rMaxZ = rect.maxZ + 1.08f;
+                    float iMinX = Mathf.Max(bMinX, rMinX);
+                    float iMaxX = Mathf.Min(bMaxX, rMaxX);
+                    float iMinZ = Mathf.Max(bMinZ, rMinZ);
+                    float iMaxZ = Mathf.Min(bMaxZ, rMaxZ);
+                    if (iMinX > iMaxX || iMinZ > iMaxZ)
+                    {
+                        continue;
+                    }
+
+                    int nx = Mathf.Clamp(Mathf.CeilToInt((iMaxX - iMinX) / 0.20f), 1, 32);
+                    int nz = Mathf.Clamp(Mathf.CeilToInt((iMaxZ - iMinZ) / 0.20f), 1, 32);
+                    for (int iz = 0; iz <= nz; iz++)
+                    {
+                        float wz = Mathf.Lerp(iMinZ, iMaxZ, iz / (float)nz);
+                        for (int ix = 0; ix <= nx; ix++)
+                        {
+                            float wx = Mathf.Lerp(iMinX, iMaxX, ix / (float)nx);
+                            if (pose.TryWorldToUV(wx, wz, out float u, out float v) && mask.IsOpaqueUV(u, v))
+                            {
+                                contactWorldXZ = new Vector2(wx, wz);
+                                return true;
                             }
                         }
                     }
                 }
             }
 
-            if (primaryVictim is Pawn)
-            {
-                SoundDef hitPawnSnd = atk.soundHitPawn
-                    ?? (atk.damageDef == DamageDefOf.Blunt
-                        ? DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidBash_HitPawn")
-                        : DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidSlash_HitPawn"));
-                hitPawnSnd?.PlayOneShot(new TargetInfo(soundCell, map));
-            }
-            else
-            {
-                SoundDef hitBldgSnd = atk.soundHitBuilding
-                    ?? DefDatabase<SoundDef>.GetNamedSilentFail("Pawn_Melee_MechanoidBash_HitBuilding");
-                hitBldgSnd?.PlayOneShot(new TargetInfo(soundCell, map));
-            }
+            return false;
         }
 
         /// <summary>
@@ -3410,6 +4558,54 @@ namespace GiantCreatureFramework
         public static float ComputeVanillaMeleeCombinedHitProbability(float nonMissChance, float dodgeChance)
         {
             return Mathf.Clamp01(nonMissChance) * (1f - Mathf.Clamp01(dodgeChance));
+        }
+
+        /// <summary>
+        /// Pure arithmetic helper for sprite-contact melee resolution:
+        /// P(hit | sprite contact) = 1.0 * (1 - clamp01(dodgeChance)), with zero attacker self-miss and zero artificial dodge cap.
+        /// </summary>
+        public static float ComputeSpriteContactMeleeHitProbability(float dodgeChance)
+        {
+            return 1f - Mathf.Clamp01(dodgeChance);
+        }
+
+        /// <summary>
+        /// Sprite-contact melee hit resolution: once the giant's rendered weapon sprite physically touches the victim,
+        /// the attack itself cannot self-miss (nonMissChance = 100%); only the target's vanilla MeleeDodgeChance is rolled.
+        /// </summary>
+        public static bool RollSpriteContactMeleeDodge(
+            Pawn attacker,
+            Thing victim,
+            Map map,
+            SoundDef fallbackDodgeSound,
+            out bool dodged)
+        {
+            dodged = false;
+            if (victim == null)
+            {
+                return false;
+            }
+
+            float dodgeChance = GetVanillaMeleeDodgeChance(victim);
+            if (dodgeChance > 0f && Rand.Chance(dodgeChance))
+            {
+                dodged = true;
+                if (map != null)
+                {
+                    IntVec3 soundCell = victim.Position.InBounds(map)
+                        ? victim.Position
+                        : (attacker != null ? attacker.Position : IntVec3.Zero);
+                    SoundDef fallbackSnd = fallbackDodgeSound
+                        ?? attacker?.def?.race?.soundMeleeMiss
+                        ?? SoundDefOf.Pawn_Melee_Punch_Miss;
+                    SoundDef dodgeSnd = victim.def?.race?.soundMeleeDodge ?? fallbackSnd;
+                    dodgeSnd?.PlayOneShot(new TargetInfo(soundCell, map));
+                    MoteMaker.ThrowText(victim.DrawPos, map, "TextMote_Dodge".Translate(), 1.9f);
+                }
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -3548,12 +4744,14 @@ namespace GiantCreatureFramework
                 }
             }
 
+            GiantStatOverrideManager.PushPartMeleeDamageScope();
             try
             {
                 victim.TakeDamage(dinfo);
             }
             finally
             {
+                GiantStatOverrideManager.PopPartMeleeDamageScope();
                 PendingBoneHitContext.Pop(in hitScope);
             }
 
@@ -3832,61 +5030,86 @@ namespace GiantCreatureFramework
         /// </summary>
         public void ApplyLayeredPartAnimations(GiantRigDef rig, bool isLocomoting, BoneLocalPose[] finalLocalPoses)
         {
-            if (rig == null || groups.Length == 0 || finalLocalPoses == null)
-            {
-                return;
-            }
+        ApplyLayeredPartAnimationsCore(rig, isLocomoting, finalLocalPoses, overrideGroup: null, overrideAttack: null, overrideSampleTick: 0f);
+        }
 
-            BoneNodeDef[] nodes = rig.SortedNodes;
-            int count = Mathf.Min(nodes.Length, finalLocalPoses.Length);
-            if (clipEvalScratch.Length < count)
+        private void ApplyLayeredPartAnimationsCore(
+            GiantRigDef rig,
+        bool isLocomoting,
+        BoneLocalPose[] finalLocalPoses,
+        BonePartWeaponGroup overrideGroup,
+        GiantPartAttackDef overrideAttack,
+        float overrideSampleTick)
+        {
+        if (rig == null || groups.Length == 0 || finalLocalPoses == null)
             {
-                clipEvalScratch = new BoneLocalPose[count];
+            return;
+        }
+
+        BoneNodeDef[] nodes = rig.SortedNodes;
+        int count = Mathf.Min(nodes.Length, finalLocalPoses.Length);
+        if (clipEvalScratch.Length < count)
+        {
+        clipEvalScratch = new BoneLocalPose[count];
                 clipHasTrackMask = new bool[count];
+        }
+
+        Vector2 accumulatedDynamicLunge = Vector2.zero;
+        for (int g = 0; g < groups.Length; g++)
+        {
+        BonePartWeaponGroup grp = groups[g];
+        bool isOverridden = ReferenceEquals(grp, overrideGroup) && overrideAttack != null;
+        if (!isOverridden && !grp.HasActiveVisualOverlay)
+        {
+        continue;
+        }
+        if (rigComp != null && rigComp.Pawn?.health != null && !rigComp.IsBoneIntact(grp.Bone.nodeId))
+        {
+        continue;
+        }
+
+        if (!isOverridden && grp.IsFadingOut)
+        {
+                    float fadeProgress = grp.FadeOutTicksTotal > 0
+                ? Mathf.Clamp01((float)grp.FadeOutTicksLeft / grp.FadeOutTicksTotal)
+                : 0f;
+        float smoothFade = fadeProgress * fadeProgress * (3f - 2f * fadeProgress);
+            float fadeEnv = grp.FadeOutStartEnv * smoothFade;
+                    if (fadeEnv > 0.001f)
+            {
+                ApplySingleClipOverlay(rig, nodes, count, isLocomoting, grp, grp.FadeOutClip, grp.FadeOutSampleTick, fadeEnv, isAbortedFade: true, finalLocalPoses);
+                if (!isLocomoting && grp.FadeOutLungePeakLocalXZ.sqrMagnitude > 1e-6f &&
+                    (grp.FadeOutClip == null || string.IsNullOrWhiteSpace(grp.FadeOutClip.isolatedSubtreeRootBoneId)))
+            {
+                float bell = BonePartWeaponGroup.ComputeContactLungeBell(grp.FadeOutSampleTick, grp.FadeOutImpactTick, grp.FadeOutDurationTicks);
+            accumulatedDynamicLunge += grp.FadeOutLungePeakLocalXZ * (bell * fadeEnv);
+        }
+        }
+        }
+
+        if (!isOverridden && !grp.IsAnimating)
+            {
+                    continue;
             }
 
-            Vector2 accumulatedDynamicLunge = Vector2.zero;
-            for (int g = 0; g < groups.Length; g++)
-            {
-                BonePartWeaponGroup grp = groups[g];
-                if (!grp.HasActiveVisualOverlay || (rigComp != null && rigComp.Pawn?.health != null && !rigComp.IsBoneIntact(grp.Bone.nodeId)))
-                {
-                    continue;
-                }
+        GiantPartAttackDef activeAtk = isOverridden ? overrideAttack : grp.ActiveAttack;
+        GiantAnimDef clip = activeAtk?.attackAnim;
+        float sTick = isOverridden ? overrideSampleTick : grp.AnimSampleTick;
+        float impTick = isOverridden
+            ? (clip != null ? clip.ResolveImpactTick() : 10f)
+            : grp.AnimImpactTick;
+            float durTicks = isOverridden
+                    ? (clip != null ? Mathf.Max(6f, clip.durationTicks) : 20f)
+                    : grp.AnimDurationTicks;
 
-                if (grp.IsFadingOut)
-                {
-                    float fadeProgress = grp.FadeOutTicksTotal > 0
-                        ? Mathf.Clamp01((float)grp.FadeOutTicksLeft / grp.FadeOutTicksTotal)
-                        : 0f;
-                    float smoothFade = fadeProgress * fadeProgress * (3f - 2f * fadeProgress);
-                    float fadeEnv = grp.FadeOutStartEnv * smoothFade;
-                    if (fadeEnv > 0.001f)
-                    {
-                        ApplySingleClipOverlay(rig, nodes, count, isLocomoting, grp, grp.FadeOutClip, grp.FadeOutSampleTick, fadeEnv, isAbortedFade: true, finalLocalPoses);
-                        if (!isLocomoting && grp.FadeOutLungePeakLocalXZ.sqrMagnitude > 1e-6f &&
-                            (grp.FadeOutClip == null || string.IsNullOrWhiteSpace(grp.FadeOutClip.isolatedSubtreeRootBoneId)))
-                        {
-                            float bell = BonePartWeaponGroup.ComputeContactLungeBell(grp.FadeOutSampleTick, grp.FadeOutImpactTick, grp.FadeOutDurationTicks);
-                            accumulatedDynamicLunge += grp.FadeOutLungePeakLocalXZ * (bell * fadeEnv);
-                        }
-                    }
-                }
-
-                if (!grp.IsAnimating)
-                {
-                    continue;
-                }
-
-                GiantAnimDef clip = grp.ActiveAttack.attackAnim;
-                float env = BonePartWeaponGroup.ComputeClipEnvelope(clip, grp.AnimSampleTick);
+                float env = BonePartWeaponGroup.ComputeClipEnvelope(clip, sTick);
                 if (env > 0.001f)
                 {
-                    ApplySingleClipOverlay(rig, nodes, count, isLocomoting, grp, clip, grp.AnimSampleTick, env, isAbortedFade: false, finalLocalPoses);
-                    if (!isLocomoting && !grp.ActiveAttack.independentOverlay && grp.ContactLungePeakLocalXZ.sqrMagnitude > 1e-6f &&
+                    ApplySingleClipOverlay(rig, nodes, count, isLocomoting, grp, clip, sTick, env, isAbortedFade: false, finalLocalPoses);
+                    if (!isLocomoting && activeAtk != null && !activeAtk.independentOverlay && grp.ContactLungePeakLocalXZ.sqrMagnitude > 1e-6f &&
                         (clip == null || string.IsNullOrWhiteSpace(clip.isolatedSubtreeRootBoneId)))
                     {
-                        float bell = BonePartWeaponGroup.ComputeContactLungeBell(grp.AnimSampleTick, grp.AnimImpactTick, grp.AnimDurationTicks);
+                        float bell = BonePartWeaponGroup.ComputeContactLungeBell(sTick, impTick, durTicks);
                         accumulatedDynamicLunge += grp.ContactLungePeakLocalXZ * bell;
                     }
                 }
@@ -3894,7 +5117,7 @@ namespace GiantCreatureFramework
 
             if (count > 0 && !isLocomoting && accumulatedDynamicLunge.sqrMagnitude > 1e-6f)
             {
-                float maxLunge = Mathf.Clamp(rig.maxDynamicMeleeContactLungeCells, 0f, 2.0f);
+                float maxLunge = Mathf.Clamp(rig.maxDynamicMeleeContactLungeCells + 1.35f, 0f, 2.4f);
                 if (accumulatedDynamicLunge.sqrMagnitude > maxLunge * maxLunge)
                 {
                     accumulatedDynamicLunge = accumulatedDynamicLunge.normalized * maxLunge;
@@ -5808,6 +7031,349 @@ namespace GiantCreatureFramework
                 GenDraw.DrawLineBetween(a, b);
             }
         }
+
+        private void RecordMeleeDebugContact(
+            int tick,
+            int victimThingId,
+            Vector2 originXZ,
+            Vector2 contactXZ,
+            Vector2 victimCenterXZ,
+            bool dodged,
+            float damage)
+        {
+            meleeDebugContacts[meleeDebugContactWriteIdx] = new MeleeDebugContactRecord(
+                tick,
+                victimThingId,
+                originXZ,
+                contactXZ,
+                victimCenterXZ,
+                dodged,
+                damage);
+            meleeDebugContactWriteIdx = (meleeDebugContactWriteIdx + 1) % meleeDebugContacts.Length;
+            if (meleeDebugContactCount < meleeDebugContacts.Length)
+            {
+                meleeDebugContactCount++;
+            }
+        }
+
+        public void DrawMeleeContactDebugOverlay()
+        {
+            Pawn pawn = rigComp?.Pawn;
+            GiantRigDef rig = rigComp?.RigDef;
+            Map map = pawn?.Map;
+            if (pawn == null || !pawn.Spawned || pawn.Dead || rig == null || map == null || groups.Length == 0)
+            {
+                return;
+            }
+            if (!rigComp.SolveLiveWorldPoses(livePoseScratch))
+            {
+                return;
+            }
+
+            rigComp.EnsureAlphaMasksLoaded();
+            ReadOnlySpan<TextureAlphaMask> masks = rigComp.AlphaMasksSpan;
+            ReadOnlySpan<SoftWhipRibbonSnapshot> whips = rigComp.SoftWhipSnapshotsSpan;
+            int nodeCount = rig.SortedNodes.Length;
+            if (debugBoneDrawStateScratch.Length < nodeCount)
+            {
+                debugBoneDrawStateScratch = new byte[nodeCount];
+            }
+            Array.Clear(debugBoneDrawStateScratch, 0, nodeCount);
+
+            float alt = AltitudeLayer.MetaOverlays.AltitudeFor() + 0.055f;
+            int nowTick = Current.Game?.tickManager?.TicksGame ?? 0;
+            float maxMeleeRange = 0f;
+
+            // 1. Classify melee weapon bone states: 1 = idle melee bone, 2 = warmup/follow-through, 3 = active strike window
+            for (int g = 0; g < groups.Length; g++)
+            {
+                BonePartWeaponGroup grp = groups[g];
+                if (!rigComp.IsBoneIntact(grp.Bone.nodeId))
+                {
+                    continue;
+                }
+
+                bool hasMelee = false;
+                for (int a = 0; a < grp.Attacks.Length; a++)
+                {
+                    GiantPartAttackDef candAtk = grp.Attacks[a];
+                    if (candAtk != null && candAtk.kind == GiantPartAttackKind.Melee)
+                    {
+                        hasMelee = true;
+                        if (candAtk.range > maxMeleeRange)
+                        {
+                            maxMeleeRange = candAtk.range;
+                        }
+                    }
+                }
+                if (!hasMelee)
+                {
+                    continue;
+                }
+
+                byte state = 1;
+                GiantPartAttackDef activeMeleeAtk = (grp.IsAnimating && grp.ActiveAttack?.kind == GiantPartAttackKind.Melee)
+                    ? grp.ActiveAttack
+                    : null;
+                float strikeStart = 0f;
+                float strikeEnd = 0f;
+                if (activeMeleeAtk != null)
+                {
+                    GetMeleeActiveStrikeWindow(grp.AnimImpactTick, grp.AnimDurationTicks, out strikeStart, out strikeEnd);
+                    bool inActiveWindow = grp.AnimSampleTick >= strikeStart - 0.05f && grp.AnimSampleTick <= strikeEnd + 0.05f;
+                    state = inActiveWindow ? (byte)3 : (byte)2;
+                }
+
+                bool isFullSpin = activeMeleeAtk?.attackAnim != null && activeMeleeAtk.attackAnim.coupledBodyMotionFactor >= 0.99f;
+                int[] weaponBones = isFullSpin ? allNonCoreBoneIndices : grp.StrikeWeaponBoneIndices;
+                for (int i = 0; i < weaponBones.Length; i++)
+                {
+                    int bIdx = weaponBones[i];
+                    if ((uint)bIdx < (uint)nodeCount && state > debugBoneDrawStateScratch[bIdx])
+                    {
+                        debugBoneDrawStateScratch[bIdx] = state;
+                    }
+                }
+
+                // Draw active melee strike focal point, swept tip trail, and soft-whip ribbon edges
+                if (activeMeleeAtk != null)
+                {
+                    Vector2 rawUv = activeMeleeAtk.ResolveStrikeUV(grp.Bone.textureResolution);
+                    Vector2 clampedUv = ((uint)grp.BoneIndex < (uint)masks.Length && masks[grp.BoneIndex] != null)
+                        ? masks[grp.BoneIndex].ClampToNearestOpaqueUV(rawUv)
+                        : rawUv;
+
+                    if (activeMeleeAtk.useSoftWhipTip && rig.softWhips != null && !whips.IsEmpty)
+                    {
+                        for (int sw = 0; sw < rig.softWhips.Count && sw < whips.Length; sw++)
+                        {
+                            SoftWhipDef wDef = rig.softWhips[sw];
+                            SoftWhipRibbonSnapshot snap = whips[sw];
+                            if (wDef != null && wDef.resolvedRootBoneIndex == grp.BoneIndex && snap != null && snap.visible)
+                            {
+                                DrawSoftWhipRibbonDebugOutline(snap, state == 3 ? SimpleColor.Red : SimpleColor.Yellow, alt + 0.01f);
+                            }
+                        }
+                    }
+                    else if ((uint)grp.BoneIndex < (uint)livePoseScratch.Length && livePoseScratch[grp.BoneIndex].visible)
+                    {
+                        Vector2 tipXZ = livePoseScratch[grp.BoneIndex].UVToWorldXZ(clampedUv.x, clampedUv.y);
+                        Vector3 tipWorld = new Vector3(tipXZ.x, alt + 0.012f, tipXZ.y);
+                        SimpleColor tipColor = state == 3 ? SimpleColor.Red : SimpleColor.Yellow;
+                        GenDraw.DrawCircleOutline(tipWorld, state == 3 ? 0.22f : 0.16f, tipColor);
+                        if (state == 3)
+                        {
+                            GenDraw.DrawCircleOutline(tipWorld, 0.10f, SimpleColor.Orange);
+                        }
+
+                        // Swept tip trajectory across active strike window up to current AnimSampleTick
+                        if (grp.AnimSampleTick > strikeStart + 0.15f)
+                        {
+                            float sweepTo = Mathf.Min(grp.AnimSampleTick, strikeEnd);
+                            const int ArcSegs = 8;
+                            Vector3 prevArcPt = Vector3.zero;
+                            bool hasPrevArc = false;
+                            for (int s = 0; s <= ArcSegs; s++)
+                            {
+                                float st = Mathf.Lerp(strikeStart, sweepTo, s / (float)ArcSegs);
+                                if (SolveStrikeWorldPosesAtSampleTick(grp, activeMeleeAtk, st, strikeWorldPoseScratch) &&
+                                    (uint)grp.BoneIndex < (uint)strikeWorldPoseScratch.Length &&
+                                    strikeWorldPoseScratch[grp.BoneIndex].visible)
+                                {
+                                    Vector2 arcXZ = strikeWorldPoseScratch[grp.BoneIndex].UVToWorldXZ(clampedUv.x, clampedUv.y);
+                                    Vector3 curArcPt = new Vector3(arcXZ.x, alt + 0.01f, arcXZ.y);
+                                    if (hasPrevArc)
+                                    {
+                                        GenDraw.DrawLineBetween(prevArcPt, curArcPt, SimpleColor.Orange, 0.055f);
+                                    }
+                                    prevArcPt = curArcPt;
+                                    hasPrevArc = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Render opaque sprite boundary contours for all classified melee weapon bones
+            for (int bIdx = 0; bIdx < nodeCount; bIdx++)
+            {
+                byte st = debugBoneDrawStateScratch[bIdx];
+                if (st == 0 || (uint)bIdx >= (uint)livePoseScratch.Length || !livePoseScratch[bIdx].visible)
+                {
+                    continue;
+                }
+                TextureAlphaMask mask = (uint)bIdx < (uint)masks.Length ? masks[bIdx] : null;
+                if (mask == null || !mask.HasAnyOpaquePixels)
+                {
+                    continue;
+                }
+
+                ReadOnlySpan<Vector2> contour = mask.GetOpaqueBoundaryUVContour();
+                if (contour.Length < 2)
+                {
+                    continue;
+                }
+
+                SimpleColor outlineColor = st == 3
+                    ? SimpleColor.Red
+                    : (st == 2 ? SimpleColor.Yellow : SimpleColor.White);
+                float lineWidth = st == 3 ? 0.085f : (st == 2 ? 0.055f : 0.025f);
+                float yOff = st == 3 ? 0.014f : (st == 2 ? 0.008f : 0.002f);
+
+                ref readonly BoneWorldPose pose = ref livePoseScratch[bIdx];
+                Vector2 firstXZ = pose.UVToWorldXZ(contour[0].x, contour[0].y);
+                Vector3 firstPt = new Vector3(firstXZ.x, alt + yOff, firstXZ.y);
+                Vector3 prevPt = firstPt;
+                for (int p = 1; p < contour.Length; p++)
+                {
+                    Vector2 curXZ = pose.UVToWorldXZ(contour[p].x, contour[p].y);
+                    Vector3 curPt = new Vector3(curXZ.x, alt + yOff, curXZ.y);
+                    GenDraw.DrawLineBetween(prevPt, curPt, outlineColor, lineWidth);
+                    prevPt = curPt;
+                }
+                GenDraw.DrawLineBetween(prevPt, firstPt, outlineColor, lineWidth);
+            }
+
+            // 3. Render 0.42f physical hit-discs around nearby hostile targets (1x1 pawns) & giant target proximity
+            if (maxMeleeRange > 0.1f)
+            {
+                if (lastCandidateScanTick < 0 || nowTick - lastCandidateScanTick >= 15)
+                {
+                    RefreshHostileCandidates(pawn, nowTick);
+                }
+                meleeContactCandidateIdSet.Clear();
+                Vector3 selfSim = CompGiantRig.GetSimTickPos(pawn);
+                float proxRadiusSq = (maxMeleeRange + 7.5f) * (maxMeleeRange + 7.5f);
+
+                for (int g = 0; g < groups.Length; g++)
+                {
+                    if (groups[g].CurrentTarget.HasThing)
+                    {
+                        DrawSingleMeleeTargetDebugDisc(groups[g].CurrentTarget.Thing, nowTick, alt, isTargetedBySwing: groups[g].IsAnimating);
+                        meleeContactCandidateIdSet.Add(groups[g].CurrentTarget.Thing.thingIDNumber);
+                    }
+                }
+                if (HasValidForcedTarget() && forcedTarget.HasThing && meleeContactCandidateIdSet.Add(forcedTarget.Thing.thingIDNumber))
+                {
+                    DrawSingleMeleeTargetDebugDisc(forcedTarget.Thing, nowTick, alt, isTargetedBySwing: true);
+                }
+
+                for (int i = 0; i < cachedHostileCandidates.Count; i++)
+                {
+                    Thing cand = cachedHostileCandidates[i];
+                    if (cand == null || cand.Destroyed || !cand.Spawned || cand.Map != map || !meleeContactCandidateIdSet.Add(cand.thingIDNumber))
+                    {
+                        continue;
+                    }
+                    Vector3 cp = cand is Pawn p ? CompGiantRig.GetSimTickPos(p) : cand.DrawPos;
+                    float dx = cp.x - selfSim.x;
+                    float dz = cp.z - selfSim.z;
+                    if (dx * dx + dz * dz <= proxRadiusSq)
+                    {
+                        DrawSingleMeleeTargetDebugDisc(cand, nowTick, alt, isTargetedBySwing: false);
+                    }
+                }
+            }
+
+            // 4. Render recent confirmed sprite-contact hits (Green) & target dodges (Cyan)
+            for (int i = 0; i < meleeDebugContactCount; i++)
+            {
+                ref readonly MeleeDebugContactRecord rec = ref meleeDebugContacts[i];
+                int age = nowTick - rec.Tick;
+                if (age < 0 || age > MeleeDebugContactLingerTicks)
+                {
+                    continue;
+                }
+
+                Vector3 origPt = new Vector3(rec.OriginXZ.x, alt + 0.02f, rec.OriginXZ.y);
+                Vector3 hitPt = new Vector3(rec.ContactXZ.x, alt + 0.022f, rec.ContactXZ.y);
+                if (rec.Dodged)
+                {
+                    GenDraw.DrawLineBetween(origPt, hitPt, SimpleColor.Blue, 0.045f);
+                    GenDraw.DrawCircleOutline(hitPt, 0.34f, SimpleColor.Cyan);
+                    Vector3 d0 = hitPt + new Vector3(0f, 0f, 0.24f);
+                    Vector3 d1 = hitPt + new Vector3(0.24f, 0f, 0f);
+                    Vector3 d2 = hitPt + new Vector3(0f, 0f, -0.24f);
+                    Vector3 d3 = hitPt + new Vector3(-0.24f, 0f, 0f);
+                    GenDraw.DrawLineBetween(d0, d1, SimpleColor.Cyan, 0.05f);
+                    GenDraw.DrawLineBetween(d1, d2, SimpleColor.Cyan, 0.05f);
+                    GenDraw.DrawLineBetween(d2, d3, SimpleColor.Cyan, 0.05f);
+                    GenDraw.DrawLineBetween(d3, d0, SimpleColor.Cyan, 0.05f);
+                }
+                else
+                {
+                    GenDraw.DrawLineBetween(origPt, hitPt, SimpleColor.Green, 0.065f);
+                    GenDraw.DrawCircleOutline(hitPt, 0.32f, SimpleColor.Green);
+                    GenDraw.DrawCircleOutline(hitPt, 0.16f, SimpleColor.Yellow);
+                    GenDraw.DrawLineBetween(hitPt + new Vector3(-0.18f, 0f, -0.18f), hitPt + new Vector3(0.18f, 0f, 0.18f), SimpleColor.Green, 0.06f);
+                    GenDraw.DrawLineBetween(hitPt + new Vector3(-0.18f, 0f, 0.18f), hitPt + new Vector3(0.18f, 0f, -0.18f), SimpleColor.Green, 0.06f);
+                }
+            }
+        }
+
+        private void DrawSingleMeleeTargetDebugDisc(Thing target, int nowTick, float alt, bool isTargetedBySwing)
+        {
+            if (target == null || target.Destroyed || !target.Spawned || (target is Pawn dp && dp.Dead))
+            {
+                return;
+            }
+            if (GiantFastLookup.TryGetRig(target as Pawn) != null)
+            {
+                return;
+            }
+
+            CellRect rect = target.OccupiedRect();
+            if (rect.Width <= 1 && rect.Height <= 1)
+            {
+                Vector3 tp = target is Pawn p ? CompGiantRig.GetSimTickPos(p) : target.DrawPos;
+                Vector3 center = new Vector3(tp.x, alt + 0.016f, tp.z);
+                SimpleColor discColor = isTargetedBySwing ? SimpleColor.Yellow : SimpleColor.Magenta;
+                for (int i = 0; i < meleeDebugContactCount; i++)
+                {
+                    ref readonly MeleeDebugContactRecord rec = ref meleeDebugContacts[i];
+                    if (rec.VictimThingId == target.thingIDNumber && (nowTick - rec.Tick) >= 0 && (nowTick - rec.Tick) <= 28)
+                    {
+                        discColor = rec.Dodged ? SimpleColor.Cyan : SimpleColor.Green;
+                    }
+                }
+                GenDraw.DrawCircleOutline(center, PawnSpriteContactRadius, discColor);
+                GenDraw.DrawLineBetween(center + new Vector3(-0.10f, 0f, 0f), center + new Vector3(0.10f, 0f, 0f), discColor, 0.035f);
+                GenDraw.DrawLineBetween(center + new Vector3(0f, 0f, -0.10f), center + new Vector3(0f, 0f, 0.10f), discColor, 0.035f);
+            }
+        }
+
+        private static void DrawSoftWhipRibbonDebugOutline(SoftWhipRibbonSnapshot whip, SimpleColor color, float alt)
+        {
+            if (whip?.stripLeftLocalXZ == null || whip.stripRightLocalXZ == null)
+            {
+                return;
+            }
+            int n = Mathf.Min(whip.stripLeftLocalXZ.Length, whip.stripRightLocalXZ.Length);
+            if (n < 2)
+            {
+                return;
+            }
+
+            Vector2 root = whip.rootWorldXZ;
+            Vector3 prevL = Vector3.zero;
+            Vector3 prevR = Vector3.zero;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 l2 = root + whip.stripLeftLocalXZ[i];
+                Vector2 r2 = root + whip.stripRightLocalXZ[i];
+                Vector3 curL = new Vector3(l2.x, alt, l2.y);
+                Vector3 curR = new Vector3(r2.x, alt, r2.y);
+                if (i > 0)
+                {
+                    GenDraw.DrawLineBetween(prevL, curL, color, 0.06f);
+                    GenDraw.DrawLineBetween(prevR, curR, color, 0.06f);
+                }
+                prevL = curL;
+                prevR = curR;
+            }
+            GenDraw.DrawLineBetween(prevL, prevR, color, 0.06f);
+        }
     }
 
     /// <summary>
@@ -7521,7 +9087,8 @@ namespace GiantCreatureFramework
                     for (int e = 0; e < eqList.Count; e++)
                     {
                         ThingWithComps eq = eqList[e];
-                        if (eq != null && eq.def.IsRangedWeapon && eq.TryGetComp<CompEquippable>(out CompEquippable compEq))
+                        CompEquippable compEq = (eq != null && eq.def.IsRangedWeapon) ? eq.GetComp<CompEquippable>() : null;
+                        if (compEq != null)
                         {
                             List<Verb> verbs = compEq.AllVerbs;
                             for (int v = 0; v < verbs.Count; v++)

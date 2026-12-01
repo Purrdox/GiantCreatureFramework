@@ -337,7 +337,7 @@ namespace GiantCreatureFramework
 
         public override Vector2 InitialSize => new Vector2(
             Mathf.Min(560f, UI.screenWidth - 40f),
-            Mathf.Min(456f, UI.screenHeight - 60f));
+            Mathf.Min(484f, UI.screenHeight - 60f));
 
         public Dialog_GiantDebugPanel()
         {
@@ -425,12 +425,17 @@ namespace GiantCreatureFramework
             bool prevCol = settings.drawCollisionCells;
             bool prevHit = settings.drawHitCells;
             bool prevSkel = settings.drawSkeleton;
+            bool prevMelee = settings.DrawMeleeContacts;
+            bool curMelee = prevMelee;
 
-            float toggleW = (inRect.width - 16f) / 3f;
+            float toggleW = (inRect.width - 10f) * 0.5f;
             Widgets.CheckboxLabeled(new Rect(inRect.x, y, toggleW, 24f), "GCF_Setting_DrawCollisionCells".Translate(), ref settings.drawCollisionCells);
-            Widgets.CheckboxLabeled(new Rect(inRect.x + toggleW + 8f, y, toggleW, 24f), "GCF_Setting_DrawHitCells".Translate(), ref settings.drawHitCells);
-            Widgets.CheckboxLabeled(new Rect(inRect.x + (toggleW + 8f) * 2f, y, toggleW, 24f), "GCF_Setting_DrawSkeleton".Translate(), ref settings.drawSkeleton);
-            if (settings.drawCollisionCells != prevCol || settings.drawHitCells != prevHit || settings.drawSkeleton != prevSkel)
+            Widgets.CheckboxLabeled(new Rect(inRect.x + toggleW + 10f, y, toggleW, 24f), "GCF_Setting_DrawHitCells".Translate(), ref settings.drawHitCells);
+            y += 26f;
+            Widgets.CheckboxLabeled(new Rect(inRect.x, y, toggleW, 24f), "GCF_Setting_DrawSkeleton".Translate(), ref settings.drawSkeleton);
+            Widgets.CheckboxLabeled(new Rect(inRect.x + toggleW + 10f, y, toggleW, 24f), "GCF_Setting_DrawMeleeContacts".Translate(), ref curMelee);
+            settings.DrawMeleeContacts = curMelee;
+            if (settings.drawCollisionCells != prevCol || settings.drawHitCells != prevHit || settings.drawSkeleton != prevSkel || curMelee != prevMelee)
             {
                 settings.ApplyToRuntime();
             }

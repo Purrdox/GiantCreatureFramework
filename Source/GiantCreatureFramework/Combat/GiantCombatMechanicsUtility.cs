@@ -945,7 +945,7 @@ namespace GiantCreatureFramework
                         }
                     }
 
-                    if (!GiantPartCombatRuntime.RollVanillaMeleeHit(caster, victim, 1f, map, null, out _))
+                    if (!GiantPartCombatRuntime.RollSpriteContactMeleeDodge(caster, victim, map, null, out _))
                     {
                         continue;
                     }

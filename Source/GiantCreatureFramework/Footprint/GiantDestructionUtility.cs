@@ -843,7 +843,15 @@ namespace GiantCreatureFramework
                     if (b.Spawned && !b.Destroyed && IsCrushableBuilding(pawn, comp, b))
                     {
                         int lethalDamage = Mathf.Max(b.HitPoints + 25, Mathf.Max(1, comp.RigDef.crushDamagePerStep));
-                        b.TakeDamage(new DamageInfo(DamageDefOf.Blunt, lethalDamage, armorPenetration: 1f, instigator: pawn));
+                        GiantStatOverrideManager.PushPartMeleeDamageScope();
+                        try
+                        {
+                            b.TakeDamage(new DamageInfo(DamageDefOf.Blunt, lethalDamage, armorPenetration: 1f, instigator: pawn));
+                        }
+                        finally
+                        {
+                            GiantStatOverrideManager.PopPartMeleeDamageScope();
+                        }
                         clearedAnything = true;
                     }
                 }
@@ -897,7 +905,15 @@ namespace GiantCreatureFramework
                     }
                     if (IsCrushableBuilding(comp.Pawn, comp, b))
                     {
-                        b.TakeDamage(new DamageInfo(DamageDefOf.Blunt, damage, armorPenetration: 1f, instigator: comp.Pawn));
+                        GiantStatOverrideManager.PushPartMeleeDamageScope();
+                        try
+                        {
+                            b.TakeDamage(new DamageInfo(DamageDefOf.Blunt, damage, armorPenetration: 1f, instigator: comp.Pawn));
+                        }
+                        finally
+                        {
+                            GiantStatOverrideManager.PopPartMeleeDamageScope();
+                        }
                         if (!b.Destroyed && b.Spawned && c.InBounds(map))
                         {
                             GiantVfxSystem.SpawnVolumetricSmokeCluster(map, c.ToVector3Shifted(), 0.80f, 18, new Color(0.26f, 0.24f, 0.22f, 1f), new Color(0.56f, 0.52f, 0.47f, 1f), alpha: 0.36f);

@@ -1076,7 +1076,7 @@ namespace GiantCreatureFramework
             }
         }
 
-        private static bool TryQuadWorldToUV(
+        internal static bool TryQuadWorldToUV(
             Vector2 p,
             Vector2 a,
             Vector2 b,

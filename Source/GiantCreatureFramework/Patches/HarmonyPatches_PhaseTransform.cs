@@ -19,6 +19,12 @@ namespace GiantCreatureFramework
                 && phaseComp.IsTransforming)
             {
                 dinfo.SetAmount(0f);
+                return;
+            }
+
+            if (GiantStatOverrideManager.HasAnyDamageOverrides)
+            {
+                GiantStatOverrideManager.ApplyInstigatorDamageMultiplierIfNeeded(__instance, ref dinfo);
             }
         }
 

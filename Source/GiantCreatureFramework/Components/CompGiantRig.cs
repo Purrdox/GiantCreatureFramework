@@ -261,6 +261,7 @@ namespace GiantCreatureFramework
         private readonly List<GiantWoundDecalSpec> cachedWoundDecalSpecs = new List<GiantWoundDecalSpec>(24);
         private ulong lastWoundHediffSignature = ulong.MaxValue;
         private float cachedMaxHpHealthScale = -1f;
+        private float savedAppliedHealthScaleMult = 1f;
         private float[] cachedBoneMaxHp;
         private float[] cachedWhipMaxHp;
         private float[] lastUploadedTrackScroll;
@@ -337,10 +338,26 @@ namespace GiantCreatureFramework
         private int provokedUntilTick = -99999;
         public bool DebugDrawFootprint = false;
         public bool DebugDrawSkeleton = false;
+        public bool DebugDrawMeleeContacts = false;
         public bool DebugDrawOnSelect = false;
 
         public GiantFootprintData Footprint => footprint;
         public Map FootprintMap => Pawn?.Map ?? Pawn?.Corpse?.Map ?? lastSpawnedMap;
+
+        public void InvalidateHealthScaleAndWoundCaches()
+        {
+            cachedMaxHpHealthScale = -1f;
+            healthStateDirty = true;
+            lastCheckedHediffCount = -1;
+            lastHealthCheckTick = -999;
+            lastWoundHediffSignature = ulong.MaxValue;
+            cachedWoundDecalSpecs.Clear();
+        }
+
+        public void SyncAppliedHealthScaleMultiplier(float mult)
+        {
+            savedAppliedHealthScaleMult = mult > 0.01f ? mult : 1f;
+        }
         public float CurrentHeadingDeg => currentHeadingDeg;
         public bool HeadingInitialized => headingInitialized;
         public float LastStepHeadingDeltaDeg => lastStepHeadingDeltaDeg;
@@ -504,6 +521,26 @@ namespace GiantCreatureFramework
         public ReadOnlySpan<TextureAlphaMask> AlphaMasksSpan => activeAlphaMasks ?? alphaMasks ?? Array.Empty<TextureAlphaMask>();
         public ReadOnlySpan<TextureAlphaMask> SilhouetteAlphaMasksSpan => silhouetteAlphaMasks ?? Array.Empty<TextureAlphaMask>();
         public ReadOnlySpan<TextureAlphaMask> SoftWhipAlphaMasksSpan => softWhipAlphaMasks ?? Array.Empty<TextureAlphaMask>();
+        internal ReadOnlySpan<SoftWhipRibbonSnapshot> SoftWhipSnapshotsSpan => softWhipSnapshots ?? Array.Empty<SoftWhipRibbonSnapshot>();
+        internal ReadOnlySpan<GiantBoneViewSector> ActiveBoneSectorsSpan =>
+            sectorsInitialized && activeBoneSectors != null ? activeBoneSectors : ReadOnlySpan<GiantBoneViewSector>.Empty;
+        internal ReadOnlySpan<Vector2> ActiveTurretRecoilOffsetsSpan =>
+            anyTurretRecoilActive && currentTurretRecoilOffsets != null ? currentTurretRecoilOffsets : ReadOnlySpan<Vector2>.Empty;
+        internal bool IsLocomotingForLayeredAnim => IsLocomotingWithGrace;
+
+        internal void CopyPreSteeringBaseLocalPoses(Span<BoneLocalPose> dst)
+        {
+            int n = dst.Length;
+            if (preSteeringLocalPoses != null && preSteeringLocalPoses.Length >= n)
+            {
+                preSteeringLocalPoses.AsSpan(0, n).CopyTo(dst);
+                return;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                dst[i] = BoneLocalPose.Identity;
+            }
+        }
 
         public string GetSoftWhipDebugSummary()
         {
@@ -571,6 +608,11 @@ namespace GiantCreatureFramework
             Scribe_Values.Look(ref dailyIngestWeight01, "gcf_dailyIngest01", 0f);
             Scribe_Values.Look(ref dailySocialWeight01, "gcf_dailySocial01", 0f);
             Scribe_Values.Look(ref dailyActivityPhaseTicks, "gcf_dailyPhaseTicks", 0f);
+            if (Scribe.mode == LoadSaveMode.Saving && Pawn?.def != null)
+            {
+                savedAppliedHealthScaleMult = GiantStatOverrideManager.GetEffectiveHealthScaleMultiplier(Pawn.def);
+            }
+            Scribe_Values.Look(ref savedAppliedHealthScaleMult, "gcf_appliedHealthScaleMult", defaultValue: 1f);
             PartCombat?.ExposeData();
             if (RigDef?.ActiveVehicleLocomotion != null)
             {
@@ -600,6 +642,16 @@ namespace GiantCreatureFramework
 
             if (Scribe.mode == LoadSaveMode.PostLoadInit && Pawn != null && !Pawn.Dead)
             {
+                float activeHpMult = GiantStatOverrideManager.GetEffectiveHealthScaleMultiplier(Pawn.def);
+                if (savedAppliedHealthScaleMult > 0.01f && Mathf.Abs(activeHpMult - savedAppliedHealthScaleMult) > 1e-4f)
+                {
+                    GiantStatOverrideManager.RescaleSinglePawnInjuries(Pawn, activeHpMult / savedAppliedHealthScaleMult, activeHpMult);
+                    savedAppliedHealthScaleMult = activeHpMult;
+                }
+                else
+                {
+                    savedAppliedHealthScaleMult = activeHpMult;
+                }
                 GiantCombatMechanicsUtility.EnsureGiantDeathOnDownedSuppressed(Pawn, this);
                 if (flightEntryActive && RigDef?.flightEntry != null)
                 {
@@ -713,6 +765,10 @@ namespace GiantCreatureFramework
 
             if (Pawn != null)
             {
+                if (!respawningAfterLoad && Pawn.def != null)
+                {
+                    savedAppliedHealthScaleMult = GiantStatOverrideManager.GetEffectiveHealthScaleMultiplier(Pawn.def);
+                }
                 lastSpawnedMap = Pawn.Map;
                 lastDrawPos = GetSimTickPos(Pawn);
                 hasLastDrawPos = true;
@@ -865,6 +921,10 @@ namespace GiantCreatureFramework
             UpdateAnimationClock(1f, movedDist);
             currentSteeringCtx.AnimState = animState;
             EvaluateCurrentPoseAndPublish(1f);
+            if (!Pawn.Dead && !flightEntryActive && partCombat != null)
+            {
+                partCombat.EvaluatePostPoseMeleeSpriteContacts();
+            }
 
             int now = Find.TickManager.TicksGame;
             bool cellChanged = Pawn.Position != lastFootprintCell;

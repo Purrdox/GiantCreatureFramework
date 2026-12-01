@@ -77,6 +77,7 @@ public sealed class GiantArenaBridgeTools
         [ToolParameter(Description = "Hide the top DevMode toolbar during recording.")] bool hideDevToolbar = true,
         [ToolParameter(Description = "Board AI crew pawns into vehicle cockpit seats instead of relying on hostile autonomous fallback.")] bool boardCrewForVehicles = false,
         [ToolParameter(Description = "Explicit initial camera root size (0 = auto-frame both sides).")] float cameraRootSize = 0f,
+        [ToolParameter(Description = "Render real-time melee weapon sprite-contact contours, 0.42f pawn hit discs, and hit/dodge burst markers.")] bool debugDrawMeleeContacts = false,
         CancellationToken cancellationToken = default) =>
         ctx.MainThread.InvokeAsync<object>(() =>
         {
@@ -105,7 +106,8 @@ public sealed class GiantArenaBridgeTools
                 EnableVersusHud = enableVersusHud,
                 HideDevToolbar = hideDevToolbar,
                 BoardCrewForVehicles = boardCrewForVehicles,
-                CameraRootSize = cameraRootSize
+                CameraRootSize = cameraRootSize,
+                DebugDrawMeleeContacts = debugDrawMeleeContacts
             };
 
             GiantArenaMatchState state = GiantArenaService.SetupMatch(cfg, out string error);
@@ -189,6 +191,7 @@ public sealed class GiantArenaBridgeTools
         [ToolParameter(Description = "Render side-by-side Red vs Blue top Boss Health Bar HUD.")] bool? enableVersusHud = null,
         [ToolParameter(Description = "Hide top DevMode toolbar.")] bool? hideDevToolbar = null,
         [ToolParameter(Description = "Turn off GCF collision/hit/skeleton debug overlays.")] bool? disableDebugOverlays = null,
+        [ToolParameter(Description = "Enable or disable GCF real-time melee sprite-contact & hit-disc debug overlays.")] bool? debugDrawMeleeContacts = null,
         CancellationToken cancellationToken = default) =>
         ctx.MainThread.InvokeAsync<object>(() =>
         {
@@ -197,13 +200,15 @@ public sealed class GiantArenaBridgeTools
                 cinematicHudOnly,
                 enableVersusHud,
                 hideDevToolbar,
-                disableDebugOverlays);
+                disableDebugOverlays,
+                debugDrawMeleeContacts);
             return new
             {
                 success = true,
                 arenaActive = GiantArenaService.IsArenaActive,
                 cleanVideoMode = GiantArenaService.IsCleanVideoMode,
                 cinematicHudOnly = GiantArenaService.IsCinematicHudOnly,
+                debugDrawMeleeContacts = GiantFootprintMapComponent.GlobalDebugDrawMeleeContacts,
                 devMode = Prefs.DevMode
             };
         }, cancellationToken);

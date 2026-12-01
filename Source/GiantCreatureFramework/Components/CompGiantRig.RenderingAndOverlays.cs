@@ -964,6 +964,11 @@ namespace GiantCreatureFramework
             }
         }
 
+        public void DrawMeleeContactDebugOverlay()
+        {
+            partCombat?.DrawMeleeContactDebugOverlay();
+        }
+
         public override void PostDrawExtraSelectionOverlays()
         {
             base.PostDrawExtraSelectionOverlays();
@@ -1000,8 +1005,8 @@ namespace GiantCreatureFramework
 
             GiantCreatureFrameworkSettings modSettings = GiantCreatureFrameworkMod.Settings;
             bool showDebugRigInspector = Prefs.DevMode && DebugSettings.godMode &&
-                (DebugDrawFootprint || DebugDrawSkeleton ||
-                 (modSettings != null && (modSettings.drawCollisionCells || modSettings.drawHitCells || modSettings.drawSkeleton)));
+                (DebugDrawFootprint || DebugDrawSkeleton || DebugDrawMeleeContacts ||
+                 (modSettings != null && (modSettings.drawCollisionCells || modSettings.drawHitCells || modSettings.drawSkeleton || modSettings.DrawMeleeContacts)));
             if (showDebugRigInspector)
             {
                 yield return new Command_Action
