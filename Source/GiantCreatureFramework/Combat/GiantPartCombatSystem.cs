@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Xml;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -318,6 +319,66 @@ namespace GiantCreatureFramework
             }
         }
 
+        internal void ExposeCycle()
+        {
+            // Bone and attack IDs survive changes to XML ordering between saves.
+            if (!Scribe.EnterNode("gcf_partWeapon_" + XmlConvert.EncodeLocalName(Bone.nodeId)))
+            {
+                return;
+            }
+            try
+            {
+                Scribe_Values.Look(ref CooldownTicksLeft, "cooldown");
+                Scribe_Values.Look(ref Phase, "phase", PartWeaponPhase.CooldownIdle);
+                if (Phase == PartWeaponPhase.CooldownIdle)
+                {
+                    return;
+                }
+
+                string attackId = ActiveAttack?.attackId;
+                Scribe_Values.Look(ref attackId, "attack");
+                if (Scribe.mode == LoadSaveMode.LoadingVars)
+                {
+                    ActiveAttackIndex = Array.FindIndex(Attacks, attack => attack.attackId == attackId);
+                    if (ActiveAttackIndex < 0)
+                    {
+                        AbortActiveCycle(0);
+                        return;
+                    }
+                    ActiveAttack = Attacks[ActiveAttackIndex];
+                }
+
+                Scribe_TargetInfo.Look(ref CurrentTarget, "target");
+                Scribe_Values.Look(ref TargetWorldXZ, "targetXZ");
+                Scribe_Values.Look(ref HasTargetWorldXZ, "hasTargetXZ");
+                Scribe_Values.Look(ref WarmupTicksLeft, "warmupLeft");
+                Scribe_Values.Look(ref WarmupTicksTotal, "warmupTotal");
+                Scribe_Values.Look(ref TraverseHoldTicks, "traverseHold");
+                Scribe_Values.Look(ref BurstShotsRemaining, "shotsLeft");
+                Scribe_Values.Look(ref BurstShotTimer, "shotTimer");
+                Scribe_Values.Look(ref AnimSampleTick, "animTick");
+                Scribe_Values.Look(ref AnimDurationTicks, "animDuration");
+                Scribe_Values.Look(ref AnimImpactTick, "impactTick");
+                if (ActiveAttack?.kind == GiantPartAttackKind.Melee)
+                {
+                    Scribe_Values.Look(ref ContactLungePeakLocalXZ, "lungeXZ");
+                    Scribe_Values.Look(ref PrimaryStrikeDamageDealtThisSwing, "hitPrimary");
+                    Scribe_Values.Look(ref ExtraTargetsHitThisSwing, "extraHits");
+                    Scribe_Values.Look(ref PlayedHitSoundThisSwing, "playedHitSound");
+                    var struck = StruckTargetIdsThisSwing;
+                    Scribe_Collections.Look(ref struck, "struckTargets", LookMode.Value);
+                    if (Scribe.mode == LoadSaveMode.LoadingVars && struck != null)
+                    {
+                        StruckTargetIdsThisSwing.UnionWith(struck);
+                    }
+                }
+            }
+            finally
+            {
+                Scribe.ExitNode();
+            }
+        }
+
         public static float ComputeContactLungeBell(float sampleTick, float impactTick, float durationTicks)
         {
             float dur = Mathf.Max(2f, durationTicks);
@@ -527,6 +588,10 @@ namespace GiantCreatureFramework
             Scribe_Values.Look(ref forcedAttackMode, "gcf_partForcedAttackMode", GiantForcedAttackMode.Auto);
             Scribe_Values.Look(ref forcedTargetStartedDowned, "gcf_partForcedTargetStartedDowned", defaultValue: false);
             Scribe_Values.Look(ref fireAtWill, "gcf_partFireAtWill", defaultValue: true);
+            foreach (BonePartWeaponGroup group in groups)
+            {
+                group.ExposeCycle();
+            }
         }
 
         public void RebuildFromRig(GiantRigDef rig)
